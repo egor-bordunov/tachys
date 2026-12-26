@@ -1,0 +1,60 @@
+package main
+
+import "fmt"
+
+typedef int Punkte
+
+enum Rang { NEULING, PROFI, MEISTER }
+
+struct Position {
+    int x
+    int y
+}
+
+struct Spieler {
+    string name
+    Punkte punkte
+    Rang rang
+    Position pos
+}
+
+typedef struct {
+    float r
+    float g
+} Farbe
+
+Spieler befoerdere(Spieler s) {
+    if (s.punkte > 10) {
+        s.rang = MEISTER
+    }
+    return s
+}
+
+void schiebe(Spieler[] team) {
+    par for (int i = 0; i < len(team); i++) {
+        team[i].pos.x += i
+    }
+}
+
+void main() {
+    Spieler anna = {"Anna", 10, PROFI, {1, 2}}
+    anna.punkte += 5
+    anna.pos.y++
+    Spieler neu = befoerdere(anna)
+    fmt.Println("{string}: {int} {string}", neu.name, neu.punkte, neu.rang)
+    fmt.Println("alt:", anna.rang, anna.pos.x, anna.pos.y)
+
+    Spieler[2000] team
+    team[1999] = anna
+    team[1].name = "Ben"
+    schiebe(team)
+    fmt.Println(team[1].name, team[1].pos.x, team[1999].pos.x, team[0].name == "", team[0].rang)
+
+    Position[] weg = {{1, 1}, {2, 3}}
+    fmt.Println(len(weg), weg[1].y, befoerdere(anna).pos.y)
+
+    Farbe f = {0.5, 1.0}
+    if (neu.rang == MEISTER && int(neu.rang) == 2) {
+        fmt.Println(f.r + f.g)
+    }
+}

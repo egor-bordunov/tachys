@@ -32,6 +32,12 @@ func walk(list []*Stmt, stmt func(*Stmt), expr func(*Expr)) {
 		walk([]*Stmt{s.Init, s.Post}, stmt, expr)
 		walk(s.Body, stmt, expr)
 		walk(s.Else, stmt, expr)
+		for _, c := range s.Cases {
+			for _, v := range c.Values {
+				e(v)
+			}
+			walk(c.Body, stmt, expr)
+		}
 	}
 }
 
@@ -55,7 +61,7 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 	var used []string
 	seen, written := map[string]bool{}, map[string]bool{}
 	use := func(name string) {
-		if _, ok := outer(name); ok && !seen[name] {
+		if _, ok := outer(name); ok && !seen[name] && name != s.Reduce {
 			seen[name] = true
 			used = append(used, name)
 		}
@@ -65,10 +71,17 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 		case "RETURN":
 			fail(t.Line, "return geht nicht in par for")
 		case "DECL":
-			if _, ok := outer(t.Name); ok || t.Name == i {
+			_, global := g.global[t.Name]
+			if _, ok := outer(t.Name); ok && !global || t.Name == i {
 				fail(t.Line, "%s gibt es schon außerhalb der Schleife", t.Name)
 			}
 		case "ASSIGN":
+			if s.Reduce != "" && t.Name == s.Reduce {
+				if t.Op != "+=" && t.Op != "++" || t.Index != nil || t.Fields != nil {
+					fail(t.Line, "%s darf in par for nur mit += oder ++ wachsen", t.Name)
+				}
+				return
+			}
 			use(t.Name)
 			if t.Name == i {
 				fail(t.Line, "%s darf in par for nicht verändert werden", i)
@@ -81,6 +94,17 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 			}
 		}
 	}, func(e *Expr) {
+		if s.Reduce != "" && e.Text == s.Reduce && (e.Kind == "IDENT" || e.Kind == "INDEX") {
+			fail(e.Line, "%s ist in der Schleife noch nicht fertig summiert", e.Text)
+		}
+		if e.Kind == "CALL" && g.changesGlobals[e.Text] {
+			fail(e.Line, "%s ändert globale Variablen und geht nicht in par for", e.Text)
+		}
+		if e.Kind == "CALL" && e.Text == "delete" && len(e.Args) > 0 {
+			if _, ok := outer(e.Args[0].Text); ok {
+				fail(e.Line, "delete geht in par for nicht")
+			}
+		}
 		if e.Kind == "IDENT" || e.Kind == "INDEX" {
 			use(e.Text)
 		}
@@ -135,6 +159,14 @@ func (g *gen) parFor(s *Stmt) {
 			values = append(values, g.op("load %s, ptr %s", llType[v.typ], v.ptr))
 		}
 	}
+	var sum variable
+	if s.Reduce != "" {
+		sum = g.lookup(s.Reduce, s.Line)
+		if sum.constant || sum.size != "" || !isInt(sum.typ) && sum.typ != "float" {
+			fail(s.Line, "reduce braucht eine veränderbare int- oder float-Variable")
+		}
+		types, values = append(types, "ptr"), append(values, sum.ptr)
+	}
 	pack := "{ " + strings.Join(types, ", ") + " }"
 	if len(types) == 0 {
 		pack = "{ i8 }"
@@ -156,7 +188,7 @@ func (g *gen) parFor(s *Stmt) {
 	g.allocas.Reset()
 	g.code.Reset()
 	scope := map[string]variable{}
-	g.scopes, g.owned = []map[string]variable{scope}, [][]string{nil}
+	g.scopes, g.owned = []map[string]variable{g.global, scope}, [][]string{nil}
 	k := 0
 	load := func() string {
 		p := field("%ctx", k)
@@ -178,6 +210,13 @@ func (g *gen) parFor(s *Stmt) {
 		}
 		scope[name] = v
 	}
+	var total, part string
+	if s.Reduce != "" {
+		total = load()
+		part = g.alloca(sum.typ)
+		g.emit("store %s %s, ptr %s", llType[sum.typ], g.zero(sum.typ), part)
+		scope[s.Reduce] = variable{typ: sum.typ, ptr: part}
+	}
 	index := g.alloca("int")
 	g.emit("store i32 %%lo, ptr %s", index)
 	scope[i] = variable{typ: "int", ptr: index}
@@ -188,7 +227,7 @@ func (g *gen) parFor(s *Stmt) {
 	g.emit("br i1 %s, label %%%s, label %%%s", g.op("icmp slt i32 %s, %%hi", now), body, done)
 	g.label(body)
 	loops := g.loops
-	g.loops = []loop{{"", "next.par", 1}}
+	g.loops = []loop{{cont: "next.par", depth: 1, cdepth: 1}}
 	g.block(s.Body)
 	g.loops = loops
 	g.emit("br label %%next.par")
@@ -196,6 +235,14 @@ func (g *gen) parFor(s *Stmt) {
 	g.stmt(s.Post)
 	g.emit("br label %%%s", head)
 	g.label(done)
+	if s.Reduce != "" {
+		g.emit("call void @tachys_lock()")
+		old := g.op("load %s, ptr %s", llType[sum.typ], total)
+		mine := g.op("load %s, ptr %s", llType[sum.typ], part)
+		_, v := g.binary("+", sum.typ, old, mine, s.Line)
+		g.emit("store %s %s, ptr %s", llType[sum.typ], v, total)
+		g.emit("call void @tachys_unlock()")
+	}
 	fmt.Fprintf(&g.extra, "define internal void %s(i32 %%lo, i32 %%hi, ptr %%ctx) {\nentry:\n%s%s  ret void\n}\n\n", fn, g.allocas.String(), g.code.String())
 
 	g.allocas.Reset()

@@ -98,6 +98,69 @@ Ohne Platzhalter werden die Werte mit Leerzeichen getrennt.
 | `io.Seek(f, pos)`, `io.Tell(f)`, `io.Rewind(f)` | Position |
 | `io.Remove(pfad)`, `io.Rename(alt, neu)` | verwalten, liefert `bool` |
 
+### struct, enum, typedef
+
+```
+typedef int Punkte
+
+enum Rang { NEULING, PROFI, MEISTER }
+
+struct Spieler {
+    string name
+    Punkte punkte
+    Rang rang
+}
+
+Spieler s = {"Anna", 10, PROFI}   // {} ergibt ein leeres struct
+s.punkte += 5
+fmt.Println(s.name, s.punkte, s.rang)   // Anna 15 PROFI
+```
+
+- Ein struct wird wie in C **kopiert**: beim Zuweisen, Übergeben und Zurückgeben.
+- Felder können `int`, `float`, `bool`, `string`, enum oder struct sein, noch keine Arrays oder Maps.
+- Arrays davon gehen: `Spieler[10] team`, dann `team[0].name = "Ben"`.
+- enum-Werte schreibt man ohne Präfix. Ausgegeben wird ihr Name, `int(PROFI)` liefert die Nummer (ab 0). Eigene Nummern (`A = 5`) gehen noch nicht.
+- `typedef` gibt `int`, `float`, `bool`, `string`, struct oder enum einen neuen Namen. `typedef struct { ... } Name` geht auch.
+
+### switch
+
+```
+switch (ampel) {
+case ROT:
+    fmt.Println("stopp")
+case GELB, GRUEN:
+    fmt.Println("weiter")
+default:
+    fmt.Println("?")
+}
+```
+
+Kein Durchfallen wie in C. `break` verlässt den `switch`. Geht mit Ganzzahlen, `char`, `string` und enum.
+
+### Zahlen, char und Strings
+
+- Größen: `int:8`, `int:16`, `int:32` (= `int`), `int:64`. Gemischtes Rechnen braucht eine Umwandlung, z. B. `int:64(k)`. Zahlen wie `5` passen sich an.
+- `char` ist ein Byte: `'a'`. `s[i]` liest ein Byte aus einem String.
+- Umwandeln: `int(c)`, `char(65)`, `string(c)`, `string(buf)` für `char[]`.
+- Bit-Operatoren: `& | ^ ~ << >>`, auch als `&=`, `<<=` usw. Wie in Go bindet `&` stärker als `==`.
+
+### Globale Variablen
+
+`const int MAX = 100` oder `int zaehler` außerhalb von Funktionen. Nur einfache Werte mit festem Startwert. Funktionen, die sie ändern, dürfen nicht in `par for` aufgerufen werden.
+
+### delete und reduce
+
+`delete(m, "schluessel")` entfernt einen Eintrag aus einer Map.
+
+```
+int summe = 0
+par for (int i = 0; i < 100000; i++) reduce(+: summe) {
+    summe += i % 10
+}
+```
+
+`reduce` geht mit `+` für `int` und `float`. Bei `float` können die letzten Stellen je nach Lauf abweichen.
+
 ### par for
 
 Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal).
@@ -116,8 +179,9 @@ Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal
 
 ## Noch nicht vorhanden
 
-`struct`, `delete`, andere Map-Typen, eigene Packages, `char`, `int:16`,
-Summen über `par for` (`reduce`).
+Eigene Packages und mehrere Dateien, Zeiger, Methoden, andere Map-Typen als
+`map[string]int`, Arrays oder Maps in structs, Arrays als Rückgabewert,
+eigene Enum-Nummern und das Freigeben neu erzeugter Strings.
 
 ## Benchmarks
 

@@ -69,3 +69,16 @@ void fmt_write(void *h) {
     if (f && len) fwrite(buf, 1, len, f);
     len = 0;
 }
+
+void fmt_long(long long v) { char t[32]; append(t, snprintf(t, sizeof t, "%lld", v)); }
+FORMATTED(fmtf_long, long long)
+void fmt_char(int c) { char x = (char)c; append(&x, 1); }
+
+// Neuer String aus n Zeichen, für string(c) und string(char[]).
+char *str_from(const char *p, int n) {
+    char *s = malloc((size_t)n + 1);
+    if (!s) abort();
+    if (n) memcpy(s, p, n);
+    s[n] = 0;
+    return s;
+}

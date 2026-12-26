@@ -7,9 +7,10 @@ import (
 )
 
 // {typ} oder {typ:angabe}, z. B. {float:.2}, {int:05}, {int:x}, {string:-8}
-var placeholder = regexp.MustCompile(`\{(int|float|string|bool)(?::([^{}]*))?\}`)
+var placeholder = regexp.MustCompile(`\{(int|float|string|bool|char)(?::([^{}]*))?\}`)
 
 var specs = map[string]*regexp.Regexp{
+	"char":   regexp.MustCompile(`^(-?(?:[1-9]\d{0,2})?)()$`),
 	"int":    regexp.MustCompile(`^(-?0?\d{0,3})([xXo]?)$`),
 	"float":  regexp.MustCompile(`^(-?0?\d{0,3}(?:\.\d{1,2})?)()$`),
 	"string": regexp.MustCompile(`^(-?(?:[1-9]\d{0,2})?)()$`),
@@ -17,6 +18,37 @@ var specs = map[string]*regexp.Regexp{
 }
 
 func (g *gen) push(line int, t, v, spec string) {
+	switch t {
+	case "int:8", "int:16":
+		t, v = "int", g.op("sext %s %s to i32", llType[t], v)
+	case "int:64":
+		if spec == "" {
+			g.emit("call void @fmt_long(i64 %s)", v)
+			return
+		}
+		m := specs["int"].FindStringSubmatch(spec)
+		if m == nil {
+			fail(line, "ungültige Angabe %q für int", spec)
+		}
+		conv := "d"
+		if m[2] != "" {
+			conv = m[2]
+		}
+		g.emit("call void @fmtf_long(ptr %s, i64 %s)", g.text("%"+m[1]+"ll"+conv), v)
+		return
+	case "char":
+		c := g.op("zext i8 %s to i32", v)
+		if spec == "" {
+			g.emit("call void @fmt_char(i32 %s)", c)
+			return
+		}
+		m := specs["char"].FindStringSubmatch(spec)
+		if m == nil {
+			fail(line, "ungültige Angabe %q für char", spec)
+		}
+		g.emit("call void @fmtf_int(ptr %s, i32 %s)", g.text("%"+m[1]+"c"), c)
+		return
+	}
 	conv := map[string]string{"int": "d", "float": "f", "string": "s", "bool": "s"}[t]
 	if conv == "" {
 		fail(line, "%s kann man nicht ausgeben", t)
@@ -69,7 +101,10 @@ func (g *gen) format(line int, args []*Expr, newline bool) {
 	var types, regs []string
 	for i, a := range values {
 		t, v := g.value(a)
-		if len(holes) > 0 && t != part(i, 1) {
+		if g.enums[t] { // enum wird mit seinem Namen ausgegeben
+			t, v = "string", g.enumName(t, v)
+		}
+		if len(holes) > 0 && t != part(i, 1) && !(isInt(t) && part(i, 1) == "int") {
 			fail(line, "Platzhalter {%s} bekommt %s", part(i, 1), t)
 		}
 		types, regs = append(types, t), append(regs, v)

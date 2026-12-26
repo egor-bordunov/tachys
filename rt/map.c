@@ -51,3 +51,21 @@ void map_set(map *m, const char *key, int value) {
     if (!e->key) { e->key = key; m->len++; }
     e->value = value;
 }
+
+// Löscht einen Eintrag und rückt die nachfolgenden auf, damit die Suche heil bleibt.
+void map_delete(map *m, const char *key) {
+    entry *e = find(m->e, m->cap, key);
+    if (!e->key) return;
+    size_t mask = m->cap - 1, i = (size_t)(e - m->e), j = i;
+    for (;;) {
+        j = (j + 1) & mask;
+        if (!m->e[j].key) break;
+        size_t home = hash(m->e[j].key) & mask;
+        if (((j - home) & mask) >= ((j - i) & mask)) {
+            m->e[i] = m->e[j];
+            i = j;
+        }
+    }
+    m->e[i].key = 0;
+    m->len--;
+}

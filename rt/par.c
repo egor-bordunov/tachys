@@ -36,3 +36,8 @@ void tachys_par(int lo, int hi, body_fn fn, void *ctx) {
     worker(&j);
     for (int i = 0; i < started; i++) pthread_join(t[i], 0);
 }
+
+// Für reduce: die Teilsummen werden nacheinander addiert.
+static pthread_mutex_t reduce_lock = PTHREAD_MUTEX_INITIALIZER;
+void tachys_lock(void) { pthread_mutex_lock(&reduce_lock); }
+void tachys_unlock(void) { pthread_mutex_unlock(&reduce_lock); }

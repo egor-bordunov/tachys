@@ -7,7 +7,7 @@ import (
 )
 
 type Expr struct {
-	Kind string // STRING, INT, FLOAT, BOOL, IDENT, UNARY, BINARY, CALL, INDEX, LIST
+	Kind string // STRING, INT, FLOAT, BOOL, IDENT, UNARY, BINARY, CALL, INDEX, FIELD, LIST
 	Text string // Wert, Name oder Operator
 	Args []*Expr
 	Line int
@@ -19,11 +19,14 @@ type Stmt struct {
 	Op         string // bei ASSIGN: =, +=, -=, *=, /=, ++, --
 	Value      *Expr  // Wert oder Bedingung
 	Args       []*Expr
-	Init, Post *Stmt // Kopf der for-Schleife
-	Index      *Expr // x[Index] = ...
-	Size       *Expr // float[Size] x
+	Init, Post *Stmt    // Kopf der for-Schleife
+	Index      *Expr    // x[Index] = ...
+	Size       *Expr    // float[Size] x
+	Fields     []string // x.a.b = ...
 	Const      bool
 	Par        bool
+	Cases      []*Case
+	Reduce     string // par for ... reduce(+: name)
 	Body, Else []*Stmt
 	Line       int
 }
@@ -32,7 +35,7 @@ type Stmt struct {
 var precedence = map[string]int{
 	"||": 1, "&&": 2, "==": 3, "!=": 3,
 	"<": 4, "<=": 4, ">": 4, ">=": 4,
-	"+": 5, "-": 5, "*": 6, "/": 6, "%": 6,
+	"+": 5, "-": 5, "|": 5, "^": 5, "*": 6, "/": 6, "%": 6, "&": 6, "<<": 6, ">>": 6,
 }
 
 type Param struct {
@@ -48,13 +51,15 @@ type Func struct {
 }
 
 func isType(s string) bool {
-	return s == "int" || s == "float" || s == "bool" || s == "string" || s == "file"
+	return s == "int" || s == "float" || s == "bool" || s == "string" || s == "file" || s == "char"
 }
 
 type parser struct {
 	imports map[string]bool
 	toks    []Token
 	pos     int
+	types   map[string]bool
+	alias   map[string]string
 }
 
 func (p *parser) peek() Token { return p.toks[p.pos] }
@@ -97,9 +102,16 @@ func (p *parser) expr(min int) *Expr {
 		name := p.next()
 		p.expect("(")
 		left = &Expr{Kind: "CALL", Text: t.Text + "." + name.Text, Args: p.list(")"), Line: t.Line}
+	case (t.Text == "int" || t.Text == "float" || t.Text == "char" || t.Text == "string") && (p.peek().Text == "(" || p.peek().Text == ":"):
+		name := t.Text
+		if name == "int" {
+			name = p.base(t)
+		}
+		p.expect("(")
+		left = &Expr{Kind: "CALL", Text: name, Args: p.list(")"), Line: t.Line}
 	case t.Text == "map":
 		fail(t.Line, "map gibt es nur als map[string]int")
-	case t.Kind == "IDENT" && p.peek().Text == "(" || t.Text == "int" || t.Text == "float":
+	case t.Kind == "IDENT" && p.peek().Text == "(":
 		p.expect("(")
 		left = &Expr{Kind: "CALL", Text: t.Text, Args: p.list(")"), Line: t.Line}
 	case t.Kind == "IDENT" && p.peek().Text == "[":
@@ -124,17 +136,22 @@ func (p *parser) expr(min int) *Expr {
 			p.next()
 		}
 		p.expect("}")
-	case t.Kind == "STRING" || t.Kind == "INT" || t.Kind == "FLOAT" || t.Kind == "IDENT":
+	case t.Kind == "STRING" || t.Kind == "CHAR" || t.Kind == "INT" || t.Kind == "FLOAT" || t.Kind == "IDENT":
 		left = &Expr{Kind: t.Kind, Text: t.Text, Line: t.Line}
 	case t.Text == "true" || t.Text == "false":
 		left = &Expr{Kind: "BOOL", Text: t.Text, Line: t.Line}
-	case t.Text == "!" || t.Text == "-":
+	case t.Text == "!" || t.Text == "-" || t.Text == "~":
 		left = &Expr{Kind: "UNARY", Text: t.Text, Args: []*Expr{p.expr(7)}, Line: t.Line}
 	case t.Text == "(":
 		left = p.expr(1)
 		p.expect(")")
 	default:
 		fail(t.Line, "Wert erwartet, %q gefunden", t.Text)
+	}
+	for p.peek().Text == "." {
+		p.next()
+		n := p.name()
+		left = &Expr{Kind: "FIELD", Text: n.Text, Args: []*Expr{left}, Line: n.Line}
 	}
 	for {
 		op := p.peek()
@@ -184,8 +201,8 @@ func (p *parser) typ(base string) (string, *Expr) {
 		size = p.expr(1)
 	}
 	p.expect("]")
-	if base != "int" && base != "float" {
-		fail(p.peek().Line, "Arrays gibt es bisher nur für int und float")
+	if base == "file" || base == "map" {
+		fail(p.peek().Line, "davon gibt es keine Arrays")
 	}
 	return base + "[]", size
 }
@@ -216,17 +233,17 @@ func (p *parser) simple() *Stmt {
 	s := &Stmt{Line: t.Line}
 	if t.Text == "const" {
 		s.Const, t = true, p.next()
-		if !isType(t.Text) && t.Text != "map" {
+		if !p.isType(t.Text) && t.Text != "map" {
 			fail(t.Line, "nach const kommt ein Typ")
 		}
 	}
 	switch {
-	case isType(t.Text) || t.Text == "map":
+	case p.isType(t.Text) || t.Text == "map":
 		s.Kind = "DECL"
 		if t.Text == "map" {
 			s.Type = p.mapType()
 		} else {
-			s.Type, s.Size = p.typ(t.Text)
+			s.Type, s.Size = p.typ(p.base(t))
 		}
 		name := p.next()
 		if name.Kind != "IDENT" {
@@ -250,11 +267,15 @@ func (p *parser) simple() *Stmt {
 			s.Index = p.expr(1)
 			p.expect("]")
 		}
+		for p.peek().Text == "." {
+			p.next()
+			s.Fields = append(s.Fields, p.name().Text)
+		}
 		op := p.next()
 		s.Op = op.Text
 		switch op.Text {
 		case "++", "--":
-		case "=", "+=", "-=", "*=", "/=":
+		case "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=":
 			s.Value = p.expr(1)
 		default:
 			fail(op.Line, "Zuweisung erwartet, %q gefunden", op.Text)
@@ -269,6 +290,9 @@ func (p *parser) stmt() *Stmt {
 	t := p.peek()
 	s := &Stmt{Line: t.Line}
 	switch t.Text {
+	case "switch":
+		p.next()
+		p.switchStmt(s)
 	case "break", "continue":
 		p.next()
 		s.Kind = strings.ToUpper(t.Text)
@@ -307,6 +331,7 @@ func (p *parser) stmt() *Stmt {
 		loop.Par = true
 		return loop
 	case "for":
+		mark := p.pos
 		p.next()
 		s.Kind = "LOOP"
 		p.expect("(")
@@ -322,6 +347,17 @@ func (p *parser) stmt() *Stmt {
 			s.Post = p.simple()
 		}
 		p.expect(")")
+		if p.peek().Text == "reduce" {
+			p.next()
+			p.expect("(")
+			p.expect("+")
+			p.expect(":")
+			s.Reduce = p.name().Text
+			p.expect(")")
+			if p.toks[mark-1].Text != "par" {
+				fail(s.Line, "reduce geht nur mit par for")
+			}
+		}
 		s.Body = p.block()
 	default:
 		return p.simple()
@@ -331,14 +367,15 @@ func (p *parser) stmt() *Stmt {
 
 func (p *parser) function() *Func {
 	t := p.next()
-	if t.Text != "void" && (!isType(t.Text) || t.Text == "file") {
+	if t.Text != "void" && (!p.isType(t.Text) || t.Text == "file") {
 		fail(t.Line, "Funktion erwartet, %q gefunden", t.Text)
 	}
+	ret := p.base(t)
 	name := p.next()
 	if name.Kind != "IDENT" {
 		fail(name.Line, "Funktionsname erwartet")
 	}
-	f := &Func{Ret: t.Text, Name: name.Text, Line: t.Line}
+	f := &Func{Ret: ret, Name: name.Text, Line: t.Line}
 	p.expect("(")
 	for p.skipEnds(); p.peek().Text != ")"; p.skipEnds() {
 		var a Param
@@ -346,14 +383,14 @@ func (p *parser) function() *Func {
 		if k.Text == "const" {
 			a.Const, k = true, p.next()
 		}
-		if !isType(k.Text) && k.Text != "map" {
+		if !p.isType(k.Text) && k.Text != "map" {
 			fail(k.Line, "Typ erwartet, %q gefunden", k.Text)
 		}
 		var size *Expr
 		if k.Text == "map" {
 			a.Type = p.mapType()
 		} else {
-			a.Type, size = p.typ(k.Text)
+			a.Type, size = p.typ(p.base(k))
 		}
 		n := p.next()
 		if n.Kind != "IDENT" || size != nil {
@@ -372,13 +409,15 @@ func (p *parser) function() *Func {
 }
 
 // Parse liest: package, import "fmt" und beliebig viele Funktionen.
-func Parse(toks []Token) (funcs []*Func, err error) {
+func Parse(toks []Token) (prog *Program, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = r.(error)
 		}
 	}()
-	p := &parser{toks: toks, imports: map[string]bool{}}
+	p := &parser{toks: toks, imports: map[string]bool{}, types: map[string]bool{}, alias: map[string]string{}}
+	p.scanTypes()
+	prog = &Program{}
 	p.expect("package")
 	p.expect("main")
 	p.skipEnds()
@@ -391,7 +430,16 @@ func Parse(toks []Token) (funcs []*Func, err error) {
 		p.imports[strings.Trim(t.Text, `"`)] = true
 	}
 	for p.skipEnds(); p.peek().Kind != "EOF"; p.skipEnds() {
-		funcs = append(funcs, p.function())
+		switch p.peek().Text {
+		case "struct", "enum", "typedef":
+			p.typeDecl(prog)
+		default:
+			if p.global() {
+				prog.Globals = append(prog.Globals, p.simple())
+				continue
+			}
+			prog.Funcs = append(prog.Funcs, p.function())
+		}
 	}
-	return funcs, nil
+	return prog, nil
 }
