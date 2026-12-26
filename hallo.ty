@@ -1,0 +1,9 @@
+package main
+
+import "fmt"
+
+void main() {
+    string name = "Tachys"
+    int version = 1
+    fmt.Println("Hallo von {string}, Version {int}!", name, version)
+}

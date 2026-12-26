@@ -1,0 +1,53 @@
+// map[string]int als Hashtabelle mit offener Adressierung.
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { const char *key; int value; } entry;
+typedef struct { entry *e; size_t cap, len; } map;
+
+static size_t hash(const char *s) {
+    size_t h = 1469598103934665603u;
+    while (*s) h = (h ^ (unsigned char)*s++) * 1099511628211u;
+    return h;
+}
+
+static entry *find(entry *e, size_t cap, const char *key) {
+    size_t i = hash(key) & (cap - 1);
+    while (e[i].key && strcmp(e[i].key, key)) i = (i + 1) & (cap - 1);
+    return &e[i];
+}
+
+map *map_new(void) {
+    map *m = calloc(1, sizeof *m);
+    if (!m) abort();
+    m->cap = 8;
+    m->e = calloc(m->cap, sizeof *m->e);
+    if (!m->e) abort();
+    return m;
+}
+
+void map_free(map *m) { free(m->e); free(m); }
+int map_len(const map *m) { return (int)m->len; }
+int map_has(const map *m, const char *key) { return find(m->e, m->cap, key)->key != 0; }
+
+// Fehlt der Schlüssel, ist der Wert 0 (wie in Go).
+int map_get(const map *m, const char *key) {
+    entry *e = find(m->e, m->cap, key);
+    return e->key ? e->value : 0;
+}
+
+void map_set(map *m, const char *key, int value) {
+    if ((m->len + 1) * 4 > m->cap * 3) {
+        size_t cap = m->cap * 2;
+        entry *e = calloc(cap, sizeof *e);
+        if (!e) abort();
+        for (size_t i = 0; i < m->cap; i++)
+            if (m->e[i].key) *find(e, cap, m->e[i].key) = m->e[i];
+        free(m->e);
+        m->e = e;
+        m->cap = cap;
+    }
+    entry *e = find(m->e, m->cap, key);
+    if (!e->key) { e->key = key; m->len++; }
+    e->value = value;
+}

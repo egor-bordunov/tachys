@@ -1,0 +1,37 @@
+package main
+
+import "fmt"
+
+void zaehle(map[string]int m, string wort) {
+    m[wort]++
+}
+
+void main() {
+    map[string]int punkte = {"anna": 3}
+    for (int i = 0; i < 100; i++) {
+        if (i % 2 == 0) {
+            continue
+        }
+        if (i > 9) {
+            break
+        }
+        float[10] tmp
+        zaehle(punkte, fmt.Sprint("team{int}", i % 3))
+    }
+    punkte["anna"] += 4
+    fmt.Println("anna: {int}, Teams: {int}", punkte["anna"], len(punkte) - 1)
+    fmt.Println("team0:", punkte["team0"], has(punkte, "bob"))
+
+    string s = "Ta" + "chys"
+    s += "!"
+    if (s == "Tachys!") {
+        fmt.Print("Name ok, Länge ")
+        fmt.Println(len(s))
+    }
+    par for (int i = 0; i < 2000; i++) {
+        if (i != 1234) {
+            continue
+        }
+        fmt.Println("100% aus par for: {int}, {float}", punkte["anna"], 1.5)
+    }
+}

@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+void main() {
+    int sum = 0
+    for (int i = 1; i <= 100; i++) {
+        sum += i
+    }
+
+    int n = 3
+    while (n > 0) {
+        fmt.Println("Countdown: {int}", n)
+        n--
+    }
+
+    bool fertig = sum == 5050 && n == 0
+    if (fertig) {
+        fmt.Println("Summe: {int}, fertig: {bool}", sum, fertig)
+    } else if (!fertig) {
+        fmt.Println("Fehler")
+    }
+}

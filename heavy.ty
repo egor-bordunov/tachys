@@ -1,0 +1,30 @@
+package main
+
+import "fmt"
+
+void work(const float[] x, float[] y) {
+    par for (int i = 0; i < len(x); i++) {
+        float v = x[i]
+        for (int k = 0; k < 200; k++) {
+            v = v * v * 0.5 + 0.1
+        }
+        y[i] = v
+    }
+}
+
+void main() {
+    int n = 100000
+    float[n] x
+    float[n] y
+    for (int i = 0; i < n; i++) {
+        x[i] = float(i % 100) * 0.01
+    }
+    for (int r = 0; r < 20; r++) {
+        work(x, y)
+    }
+    float sum = 0.0
+    for (int i = 0; i < n; i++) {
+        sum += y[i]
+    }
+    fmt.Println("{float}", sum)
+}

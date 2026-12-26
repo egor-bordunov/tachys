@@ -1,0 +1,693 @@
+// Codegenerator: prüft die Typen und erzeugt LLVM-IR als Text.
+package main
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
+
+var llType = map[string]string{"int": "i32", "float": "float", "bool": "i1", "string": "ptr", "void": "void", "map": "ptr"}
+
+// Bei Arrays ist ptr der erste Eintrag und size die Länge.
+type variable struct {
+	typ, ptr, size string
+	constant       bool
+}
+
+type loop struct {
+	brk, cont string
+	depth     int
+}
+
+type gen struct {
+	loops                  []loop
+	globals, allocas, code strings.Builder
+	extra                  strings.Builder
+	scopes                 []map[string]variable
+	n                      int
+	funcs                  map[string]*Func
+	current                *Func
+	owned                  [][]string // je Bereich die freizugebenden Arrays
+}
+
+// name liefert einen neuen, eindeutigen Namen.
+func (g *gen) name(prefix string) string {
+	g.n++
+	return fmt.Sprintf("%s%d", prefix, g.n)
+}
+
+func (g *gen) emit(format string, args ...any) {
+	fmt.Fprintf(&g.code, "  "+format+"\n", args...)
+}
+
+// op schreibt eine Anweisung mit Ergebnis und liefert dessen Register.
+func (g *gen) op(format string, args ...any) string {
+	reg := g.name("%r")
+	g.emit("%s = "+format, append([]any{reg}, args...)...)
+	return reg
+}
+
+func (g *gen) label(l string) { fmt.Fprintf(&g.code, "%s:\n", l) }
+
+// Alle allocas stehen am Anfang, sonst wächst der Stack in Schleifen.
+func (g *gen) alloca(t string) string {
+	p := g.name("%v")
+	fmt.Fprintf(&g.allocas, "  %s = alloca %s\n", p, llType[t])
+	return p
+}
+
+func (g *gen) text(s string) string {
+	name := g.name("@.s")
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if c >= 32 && c < 127 && c != '"' && c != '\\' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "\\%02X", c)
+		}
+	}
+	fmt.Fprintf(&g.globals, "%s = private constant [%d x i8] c\"%s\\00\"\n", name, len(s)+1, b.String())
+	return name
+}
+
+func unquote(e *Expr) string {
+	s, err := strconv.Unquote(e.Text)
+	if err != nil {
+		fail(e.Line, "ungültiger Text %s", e.Text)
+	}
+	return s
+}
+
+func (g *gen) lookup(name string, line int) variable {
+	for i := len(g.scopes) - 1; i >= 0; i-- {
+		if v, ok := g.scopes[i][name]; ok {
+			return v
+		}
+	}
+	fail(line, "%s ist nicht deklariert", name)
+	return variable{}
+}
+
+// contract erlaubt FMA, genau wie clang es bei C macht.
+var floatOps = map[string]string{
+	"+": "fadd contract", "-": "fsub contract", "*": "fmul contract", "/": "fdiv",
+	"==": "fcmp oeq", "!=": "fcmp une",
+	"<": "fcmp olt", "<=": "fcmp ole", ">": "fcmp ogt", ">=": "fcmp oge",
+}
+
+var intOps = map[string]string{
+	"+": "add nsw", "-": "sub nsw", "*": "mul nsw", "/": "sdiv", "%": "srem",
+	"<": "icmp slt", "<=": "icmp sle", ">": "icmp sgt", ">=": "icmp sge",
+}
+
+func (g *gen) binary(op, t, a, b string, line int) (string, string) {
+	if t == "float" {
+		code, ok := floatOps[op]
+		if !ok {
+			fail(line, "%s geht nicht mit float", op)
+		}
+		result := "float"
+		if strings.HasPrefix(code, "fcmp") {
+			result = "bool"
+		}
+		return result, g.op("%s float %s, %s", code, a, b)
+	}
+	if t == "string" {
+		switch op {
+		case "+":
+			return "string", g.op("call ptr @str_concat(ptr %s, ptr %s)", a, b)
+		case "==", "!=":
+			cmp := map[string]string{"==": "eq", "!=": "ne"}[op]
+			return "bool", g.op("icmp %s i32 %s, 0", cmp, g.op("call i32 @strcmp(ptr %s, ptr %s)", a, b))
+		}
+		fail(line, "%s geht nicht mit string", op)
+	}
+	if op == "==" || op == "!=" {
+		cmp := map[string]string{"==": "eq", "!=": "ne"}[op]
+		return "bool", g.op("icmp %s %s %s, %s", cmp, llType[t], a, b)
+	}
+	if t != "int" {
+		fail(line, "%s geht nur mit int, nicht mit %s", op, t)
+	}
+	if (op == "/" || op == "%") && b == "0" {
+		fail(line, "Division durch 0")
+	}
+	result := "int"
+	if strings.HasPrefix(intOps[op], "icmp") {
+		result = "bool"
+	}
+	return result, g.op("%s i32 %s, %s", intOps[op], a, b)
+}
+
+// value liefert Typ und LLVM-Wert eines Ausdrucks.
+func (g *gen) value(e *Expr) (string, string) {
+	switch e.Kind {
+	case "STRING":
+		return "string", g.text(unquote(e))
+	case "BOOL":
+		return "bool", e.Text
+	case "INT":
+		v, err := strconv.ParseInt(e.Text, 10, 32)
+		if err != nil {
+			fail(e.Line, "%s passt nicht in int", e.Text)
+		}
+		return "int", strconv.FormatInt(v, 10)
+	case "FLOAT":
+		f, err := strconv.ParseFloat(e.Text, 32)
+		if err != nil {
+			fail(e.Line, "%s passt nicht in float", e.Text)
+		}
+		return "float", fmt.Sprintf("0x%016X", math.Float64bits(float64(float32(f))))
+	case "CALL":
+		t, v := g.call(e)
+		if t == "void" {
+			fail(e.Line, "%s liefert keinen Wert", e.Text)
+		}
+		return t, v
+	case "INDEX":
+		if v := g.lookup(e.Text, e.Line); v.typ == "map" {
+			return "int", g.op("call i32 @map_get(ptr %s, ptr %s)", v.ptr, g.key(e.Args[0]))
+		}
+		t, p := g.element(e.Text, e.Args[0], e.Line)
+		return t, g.op("load %s, ptr %s", llType[t], p)
+	case "LIST":
+		fail(e.Line, "{...} geht nur bei der Deklaration eines Arrays")
+	case "IDENT":
+		v := g.lookup(e.Text, e.Line)
+		if v.typ == "map" {
+			fail(e.Line, "%s ist eine map", e.Text)
+		}
+		if v.size != "" {
+			fail(e.Line, "%s ist ein Array", e.Text)
+		}
+		return v.typ, g.op("load %s, ptr %s", llType[v.typ], v.ptr)
+	case "UNARY":
+		t, a := g.value(e.Args[0])
+		if e.Text == "!" && t == "bool" {
+			return t, g.op("xor i1 %s, true", a)
+		}
+		if e.Text == "-" && t == "int" {
+			return t, g.op("sub i32 0, %s", a)
+		}
+		if e.Text == "-" && t == "float" {
+			return t, g.op("fneg float %s", a)
+		}
+		fail(e.Line, "%s geht nicht mit %s", e.Text, t)
+	}
+	if e.Text == "&&" || e.Text == "||" {
+		return "bool", g.logic(e)
+	}
+	ta, a := g.value(e.Args[0])
+	tb, b := g.value(e.Args[1])
+	if ta != tb {
+		fail(e.Line, "%s zwischen %s und %s", e.Text, ta, tb)
+	}
+	return g.binary(e.Text, ta, a, b, e.Line)
+}
+
+func (g *gen) array(name string, line int) variable {
+	v := g.lookup(name, line)
+	if v.size == "" {
+		fail(line, "%s ist kein Array", name)
+	}
+	return v
+}
+
+// element liefert Typ und Adresse von name[index]. Ohne Grenzprüfung, wie in C.
+func (g *gen) element(name string, index *Expr, line int) (string, string) {
+	v := g.array(name, line)
+	t, i := g.value(index)
+	if t != "int" {
+		fail(line, "Index muss int sein")
+	}
+	wide := g.op("sext i32 %s to i64", i)
+	elem := strings.TrimSuffix(v.typ, "[]")
+	return elem, g.op("getelementptr inbounds %s, ptr %s, i64 %s", llType[elem], v.ptr, wide)
+}
+
+func (g *gen) key(e *Expr) string {
+	t, v := g.value(e)
+	if t != "string" {
+		fail(e.Line, "der Schlüssel muss ein string sein")
+	}
+	return v
+}
+
+func (g *gen) mapArg(e *Expr) variable {
+	v := g.lookup(e.Text, e.Line)
+	if e.Kind != "IDENT" || v.typ != "map" {
+		fail(e.Line, "%s ist keine map", e.Text)
+	}
+	return v
+}
+
+func (g *gen) call(e *Expr) (string, string) {
+	if strings.HasPrefix(e.Text, "fmt.") {
+		return g.fmtCall(e)
+	}
+	switch e.Text {
+	case "has":
+		if len(e.Args) != 2 {
+			fail(e.Line, "has braucht eine map und einen Schlüssel")
+		}
+		m := g.mapArg(e.Args[0])
+		found := g.op("call i32 @map_has(ptr %s, ptr %s)", m.ptr, g.key(e.Args[1]))
+		return "bool", g.op("icmp ne i32 %s, 0", found)
+	case "len", "int", "float":
+		if len(e.Args) != 1 {
+			fail(e.Line, "%s braucht genau einen Wert", e.Text)
+		}
+		if e.Text == "len" {
+			a := e.Args[0]
+			if a.Kind == "IDENT" {
+				if v := g.lookup(a.Text, a.Line); v.typ == "map" {
+					return "int", g.op("call i32 @map_len(ptr %s)", v.ptr)
+				} else if v.size != "" {
+					return "int", v.size
+				}
+			}
+			t, v := g.value(a)
+			if t != "string" {
+				fail(e.Line, "len geht nicht mit %s", t)
+			}
+			return "int", g.op("trunc i64 %s to i32", g.op("call i64 @strlen(ptr %s)", v))
+		}
+		t, v := g.value(e.Args[0])
+		switch {
+		case t == e.Text:
+			return t, v
+		case t == "int":
+			return "float", g.op("sitofp i32 %s to float", v)
+		case t == "float":
+			return "int", g.op("fptosi float %s to i32", v)
+		}
+		fail(e.Line, "%s kann %s nicht umwandeln", e.Text, t)
+	}
+	f, ok := g.funcs[e.Text]
+	if !ok || e.Text == "main" {
+		fail(e.Line, "Funktion %s gibt es nicht", e.Text)
+	}
+	if len(e.Args) != len(f.Params) {
+		fail(e.Line, "%s braucht %d Werte", f.Name, len(f.Params))
+	}
+	var args []string
+	arrays := map[string]bool{} // Name -> wird verändert
+	for i, p := range f.Params {
+		a := e.Args[i]
+		if strings.HasSuffix(p.Type, "[]") {
+			if a.Kind != "IDENT" {
+				fail(e.Line, "%s erwartet ein Array", p.Name)
+			}
+			v := g.array(a.Text, e.Line)
+			if v.typ != p.Type {
+				fail(e.Line, "%s erwartet %s", p.Name, p.Type)
+			}
+			if v.constant && !p.Const {
+				fail(e.Line, "%s ist const", a.Text)
+			}
+			if written, seen := arrays[a.Text]; seen && (written || !p.Const) {
+				fail(e.Line, "%s darf sich nicht überlappen", a.Text)
+			}
+			arrays[a.Text] = arrays[a.Text] || !p.Const
+			args = append(args, "ptr "+v.ptr, "i32 "+v.size)
+			continue
+		}
+		if p.Type == "map" {
+			m := g.mapArg(a)
+			if m.constant && !p.Const {
+				fail(e.Line, "%s ist const", a.Text)
+			}
+			args = append(args, "ptr "+m.ptr)
+			continue
+		}
+		t, v := g.value(a)
+		if t != p.Type {
+			fail(e.Line, "%s erwartet %s, nicht %s", p.Name, p.Type, t)
+		}
+		args = append(args, llType[t]+" "+v)
+	}
+	code := fmt.Sprintf("call %s @tc_%s(%s)", llType[f.Ret], f.Name, strings.Join(args, ", "))
+	if f.Ret == "void" {
+		g.emit("%s", code)
+		return "void", ""
+	}
+	return f.Ret, g.op("%s", code)
+}
+
+// free gibt die Arrays aller Bereiche ab der Tiefe from frei.
+func (g *gen) free(from int) {
+	for i := len(g.owned) - 1; i >= from; i-- {
+		for _, p := range g.owned[i] {
+			g.emit("%s", p)
+		}
+	}
+}
+
+// own merkt sich, was am Ende des Bereichs freigegeben werden muss.
+func (g *gen) own(format, ptr string) {
+	g.owned[len(g.owned)-1] = append(g.owned[len(g.owned)-1], fmt.Sprintf(format, ptr))
+}
+
+func (g *gen) declareMap(s *Stmt) variable {
+	m := g.op("call ptr @map_new()")
+	if v := s.Value; v != nil {
+		if v.Kind != "LIST" || v.Text != "map" && len(v.Args) > 0 {
+			fail(s.Line, `eine map beginnt mit {} oder {"a": 1}`)
+		}
+		for i := 0; i < len(v.Args); i += 2 {
+			key := g.key(v.Args[i])
+			t, val := g.value(v.Args[i+1])
+			if t != "int" {
+				fail(s.Line, "der Wert muss int sein")
+			}
+			g.emit("call void @map_set(ptr %s, ptr %s, i32 %s)", m, key, val)
+		}
+	}
+	g.own("call void @map_free(ptr %s)", m)
+	return variable{typ: "map", ptr: m, constant: s.Const}
+}
+
+func (g *gen) declareArray(s *Stmt) variable {
+	elem := strings.TrimSuffix(s.Type, "[]")
+	var values []*Expr
+	var size string
+	switch {
+	case s.Size != nil && s.Value == nil:
+		t, v := g.value(s.Size)
+		if t != "int" {
+			fail(s.Line, "die Größe muss int sein")
+		}
+		size = v
+	case s.Size == nil && s.Value != nil && s.Value.Kind == "LIST":
+		values = s.Value.Args
+		size = strconv.Itoa(len(values))
+	default:
+		fail(s.Line, "Array braucht entweder [Größe] oder = {...}")
+	}
+	wide := g.op("sext i32 %s to i64", size)
+	p := g.op("call ptr @calloc(i64 %s, i64 4)", wide)
+	for i, e := range values {
+		t, v := g.value(e)
+		if t != elem {
+			fail(s.Line, "im %s steht ein %s", s.Type, t)
+		}
+		at := g.op("getelementptr inbounds %s, ptr %s, i64 %d", llType[elem], p, i)
+		g.emit("store %s %s, ptr %s", llType[t], v, at)
+	}
+	g.own("call void @free(ptr %s)", p)
+	return variable{typ: s.Type, ptr: p, size: size, constant: s.Const}
+}
+
+func (g *gen) boolean(e *Expr) string {
+	t, v := g.value(e)
+	if t != "bool" {
+		fail(e.Line, "bool erwartet, %s gefunden", t)
+	}
+	return v
+}
+
+// logic wertet die rechte Seite nur aus, wenn es nötig ist (wie in C).
+func (g *gen) logic(e *Expr) string {
+	res := g.alloca("bool")
+	right, done := g.name("right"), g.name("done")
+	a := g.boolean(e.Args[0])
+	g.emit("store i1 %s, ptr %s", a, res)
+	if e.Text == "&&" {
+		g.emit("br i1 %s, label %%%s, label %%%s", a, right, done)
+	} else {
+		g.emit("br i1 %s, label %%%s, label %%%s", a, done, right)
+	}
+	g.label(right)
+	g.emit("store i1 %s, ptr %s", g.boolean(e.Args[1]), res)
+	g.emit("br label %%%s", done)
+	g.label(done)
+	return g.op("load i1, ptr %s", res)
+}
+
+// block erzeugt Anweisungen in einem eigenen Sichtbarkeitsbereich.
+func (g *gen) block(list []*Stmt) {
+	g.scopes = append(g.scopes, map[string]variable{})
+	g.owned = append(g.owned, nil)
+	for _, s := range list {
+		g.stmt(s)
+	}
+	g.free(len(g.owned) - 1)
+	g.owned = g.owned[:len(g.owned)-1]
+	g.scopes = g.scopes[:len(g.scopes)-1]
+}
+
+func (g *gen) stmt(s *Stmt) {
+	switch s.Kind {
+	case "CALL":
+		g.call(s.Value)
+	case "RETURN":
+		var t, v = "void", ""
+		if s.Value != nil {
+			t, v = g.value(s.Value)
+		}
+		if t != g.current.Ret {
+			fail(s.Line, "return liefert %s, erwartet wird %s", t, g.current.Ret)
+		}
+		g.free(0)
+		switch {
+		case g.current.Name == "main":
+			g.emit("ret i32 0")
+		case t == "void":
+			g.emit("ret void")
+		default:
+			g.emit("ret %s %s", llType[t], v)
+		}
+		g.label(g.name("after"))
+	case "BREAK", "CONTINUE":
+		if len(g.loops) == 0 {
+			fail(s.Line, "break und continue gehen nur in Schleifen")
+		}
+		l := g.loops[len(g.loops)-1]
+		target := l.cont
+		if s.Kind == "BREAK" {
+			target = l.brk
+		}
+		if target == "" {
+			fail(s.Line, "break geht nicht in par for")
+		}
+		g.free(l.depth)
+		g.emit("br label %%%s", target)
+		g.label(g.name("after"))
+	case "BLOCK":
+		g.block(s.Body)
+	case "DECL":
+		scope := g.scopes[len(g.scopes)-1]
+		if _, ok := scope[s.Name]; ok {
+			fail(s.Line, "%s ist schon deklariert", s.Name)
+		}
+		if s.Type == "map" {
+			scope[s.Name] = g.declareMap(s)
+			return
+		}
+		if strings.HasSuffix(s.Type, "[]") {
+			scope[s.Name] = g.declareArray(s)
+			return
+		}
+		var t, v string
+		if s.Value != nil {
+			t, v = g.value(s.Value)
+		} else { // ohne Wert: 0, false oder ""
+			t = s.Type
+			switch t {
+			case "int":
+				v = "0"
+			case "float":
+				v = "0.0"
+			case "bool":
+				v = "false"
+			default:
+				v = g.text("")
+			}
+		}
+		if t != s.Type {
+			fail(s.Line, "%s ist %s, der Wert ist %s", s.Name, s.Type, t)
+		}
+		p := g.alloca(t)
+		g.emit("store %s %s, ptr %s", llType[t], v, p)
+		scope[s.Name] = variable{typ: t, ptr: p, constant: s.Const}
+	case "ASSIGN":
+		dst := g.lookup(s.Name, s.Line)
+		if dst.constant {
+			fail(s.Line, "%s ist const", s.Name)
+		}
+		if dst.typ == "map" {
+			g.mapAssign(s, dst)
+			return
+		}
+		if s.Index != nil {
+			dst.typ, dst.ptr = g.element(s.Name, s.Index, s.Line)
+		} else if dst.size != "" {
+			fail(s.Line, "ein Array kann man nicht neu zuweisen")
+		}
+		var t, v string
+		switch s.Op {
+		case "=":
+			t, v = g.value(s.Value)
+		default:
+			t, v = "int", "1"
+			if s.Value == nil && dst.typ == "float" {
+				t, v = "float", "1.0"
+			}
+			if s.Value != nil {
+				t, v = g.value(s.Value)
+			}
+			if t != dst.typ {
+				fail(s.Line, "%s zwischen %s und %s", s.Op, dst.typ, t)
+			}
+			old := g.op("load %s, ptr %s", llType[dst.typ], dst.ptr)
+			t, v = g.binary(s.Op[:1], dst.typ, old, v, s.Line)
+		}
+		if t != dst.typ {
+			fail(s.Line, "%s ist %s, der Wert ist %s", s.Name, dst.typ, t)
+		}
+		g.emit("store %s %s, ptr %s", llType[t], v, dst.ptr)
+	case "IF":
+		then, other, done := g.name("then"), g.name("else"), g.name("done")
+		g.emit("br i1 %s, label %%%s, label %%%s", g.boolean(s.Value), then, other)
+		g.label(then)
+		g.block(s.Body)
+		g.emit("br label %%%s", done)
+		g.label(other)
+		g.block(s.Else)
+		g.emit("br label %%%s", done)
+		g.label(done)
+	case "LOOP": // for und while
+		if s.Par {
+			g.parFor(s)
+			return
+		}
+		g.scopes = append(g.scopes, map[string]variable{})
+		if s.Init != nil {
+			g.stmt(s.Init)
+		}
+		head, body, done := g.name("head"), g.name("body"), g.name("done")
+		g.emit("br label %%%s", head)
+		g.label(head)
+		cond := "true"
+		if s.Value != nil {
+			cond = g.boolean(s.Value)
+		}
+		g.emit("br i1 %s, label %%%s, label %%%s", cond, body, done)
+		g.label(body)
+		next := g.name("next")
+		g.loops = append(g.loops, loop{done, next, len(g.owned)})
+		g.block(s.Body)
+		g.loops = g.loops[:len(g.loops)-1]
+		g.emit("br label %%%s", next)
+		g.label(next)
+		if s.Post != nil {
+			g.stmt(s.Post)
+		}
+		g.emit("br label %%%s", head)
+		g.label(done)
+		g.scopes = g.scopes[:len(g.scopes)-1]
+	}
+}
+
+// mapAssign: m[k] = v, m[k] += v, m[k]++
+func (g *gen) mapAssign(s *Stmt, m variable) {
+	if s.Index == nil {
+		fail(s.Line, "eine map kann man nicht neu zuweisen")
+	}
+	key := g.key(s.Index)
+	t, v := "int", "1"
+	if s.Value != nil {
+		t, v = g.value(s.Value)
+	}
+	if t != "int" {
+		fail(s.Line, "der Wert muss int sein")
+	}
+	if s.Op != "=" {
+		old := g.op("call i32 @map_get(ptr %s, ptr %s)", m.ptr, key)
+		_, v = g.binary(s.Op[:1], "int", old, v, s.Line)
+	}
+	g.emit("call void @map_set(ptr %s, ptr %s, i32 %s)", m.ptr, key, v)
+}
+
+// returns prüft, ob jeder Weg durch die Liste mit return endet.
+func returns(list []*Stmt) bool {
+	if len(list) == 0 {
+		return false
+	}
+	s := list[len(list)-1]
+	switch s.Kind {
+	case "RETURN":
+		return true
+	case "BLOCK":
+		return returns(s.Body)
+	case "IF":
+		return returns(s.Body) && returns(s.Else)
+	}
+	return false
+}
+
+func (g *gen) function(f *Func) string {
+	g.allocas.Reset()
+	g.code.Reset()
+	g.current = f
+	scope := map[string]variable{}
+	g.scopes, g.owned = []map[string]variable{scope}, [][]string{nil}
+	var params []string
+	for _, p := range f.Params {
+		if _, ok := scope[p.Name]; ok {
+			fail(f.Line, "Parameter %s doppelt", p.Name)
+		}
+		reg := g.name("%a")
+		if strings.HasSuffix(p.Type, "[]") {
+			size := g.name("%len")
+			params = append(params, "ptr noalias "+reg, "i32 "+size)
+			scope[p.Name] = variable{typ: p.Type, ptr: reg, size: size, constant: p.Const}
+			continue
+		}
+		params = append(params, llType[p.Type]+" "+reg)
+		if p.Type == "map" {
+			scope[p.Name] = variable{typ: p.Type, ptr: reg, constant: p.Const}
+			continue
+		}
+		at := g.alloca(p.Type)
+		g.emit("store %s %s, ptr %s", llType[p.Type], reg, at)
+		scope[p.Name] = variable{typ: p.Type, ptr: at, constant: p.Const}
+	}
+	g.block(f.Body)
+	ret, name, end := llType[f.Ret], "tc_"+f.Name, "ret void"
+	switch {
+	case f.Name == "main":
+		ret, name, end = "i32", "main", "ret i32 0"
+	case f.Ret != "void":
+		if !returns(f.Body) {
+			fail(f.Line, "in %s fehlt ein return", f.Name)
+		}
+		end = "unreachable"
+	}
+	return fmt.Sprintf("define %s @%s(%s) {\nentry:\n%s%s  %s\n}\n\n", ret, name, strings.Join(params, ", "), g.allocas.String(), g.code.String(), end)
+}
+
+func Generate(funcs []*Func) (ir string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = r.(error)
+		}
+	}()
+	g := &gen{funcs: map[string]*Func{}}
+	for _, f := range funcs {
+		if _, ok := g.funcs[f.Name]; ok || f.Name == "len" || f.Name == "has" {
+			fail(f.Line, "%s gibt es schon", f.Name)
+		}
+		g.funcs[f.Name] = f
+	}
+	if m, ok := g.funcs["main"]; !ok || m.Ret != "void" || len(m.Params) != 0 {
+		return "", fmt.Errorf("void main() fehlt")
+	}
+	var out strings.Builder
+	for _, f := range funcs {
+		out.WriteString(g.function(f))
+	}
+	return g.globals.String() + "\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare ptr @map_new()\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare i32 @map_get(ptr, ptr)\ndeclare void @map_set(ptr, ptr, i32)\ndeclare ptr @calloc(i64, i64)\ndeclare void @free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + out.String() + g.extra.String(), nil
+}

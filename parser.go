@@ -1,0 +1,392 @@
+// Parser: baut aus den Tokens den Syntaxbaum.
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+type Expr struct {
+	Kind string // STRING, INT, FLOAT, BOOL, IDENT, UNARY, BINARY, CALL, INDEX, LIST
+	Text string // Wert, Name oder Operator
+	Args []*Expr
+	Line int
+}
+
+type Stmt struct {
+	Kind       string // DECL, ASSIGN, PRINT, IF, LOOP, BLOCK, CALL, RETURN
+	Type, Name string
+	Op         string // bei ASSIGN: =, +=, -=, *=, /=, ++, --
+	Value      *Expr  // Wert oder Bedingung
+	Args       []*Expr
+	Init, Post *Stmt // Kopf der for-Schleife
+	Index      *Expr // x[Index] = ...
+	Size       *Expr // float[Size] x
+	Const      bool
+	Par        bool
+	Body, Else []*Stmt
+	Line       int
+}
+
+// Höhere Zahl bindet stärker.
+var precedence = map[string]int{
+	"||": 1, "&&": 2, "==": 3, "!=": 3,
+	"<": 4, "<=": 4, ">": 4, ">=": 4,
+	"+": 5, "-": 5, "*": 6, "/": 6, "%": 6,
+}
+
+type Param struct {
+	Type, Name string
+	Const      bool
+}
+
+type Func struct {
+	Ret, Name string
+	Params    []Param
+	Body      []*Stmt
+	Line      int
+}
+
+func isType(s string) bool { return s == "int" || s == "float" || s == "bool" || s == "string" }
+
+type parser struct {
+	hasFmt bool
+	toks   []Token
+	pos    int
+}
+
+func (p *parser) peek() Token { return p.toks[p.pos] }
+
+func (p *parser) next() Token {
+	t := p.toks[p.pos]
+	if t.Kind != "EOF" {
+		p.pos++
+	}
+	return t
+}
+
+func (p *parser) skipEnds() {
+	for p.peek().Kind == "END" {
+		p.next()
+	}
+}
+
+// Fehler werden per panic nach oben gereicht und in Parse gefangen.
+func fail(line int, format string, args ...any) {
+	panic(fmt.Errorf("Zeile %d: %s", line, fmt.Sprintf(format, args...)))
+}
+
+func (p *parser) expect(text string) {
+	p.skipEnds()
+	if t := p.next(); t.Text != text {
+		fail(t.Line, "%q erwartet, %q gefunden", text, t.Text)
+	}
+}
+
+func (p *parser) expr(min int) *Expr {
+	t := p.next()
+	var left *Expr
+	switch {
+	case t.Text == "fmt" && p.peek().Text == ".":
+		if !p.hasFmt {
+			fail(t.Line, `import "fmt" fehlt`)
+		}
+		p.next()
+		name := p.next()
+		p.expect("(")
+		left = &Expr{Kind: "CALL", Text: "fmt." + name.Text, Args: p.list(")"), Line: t.Line}
+	case t.Text == "map":
+		fail(t.Line, "map gibt es nur als map[string]int")
+	case t.Kind == "IDENT" && p.peek().Text == "(" || t.Text == "int" || t.Text == "float":
+		p.expect("(")
+		left = &Expr{Kind: "CALL", Text: t.Text, Args: p.list(")"), Line: t.Line}
+	case t.Kind == "IDENT" && p.peek().Text == "[":
+		p.next()
+		left = &Expr{Kind: "INDEX", Text: t.Text, Args: []*Expr{p.expr(1)}, Line: t.Line}
+		p.expect("]")
+	case t.Text == "{":
+		left = &Expr{Kind: "LIST", Line: t.Line}
+		for p.skipEnds(); p.peek().Text != "}"; p.skipEnds() {
+			item := p.expr(1)
+			if p.peek().Text == ":" {
+				p.next()
+				left.Text = "map"
+				left.Args = append(left.Args, item, p.expr(1))
+			} else {
+				left.Args = append(left.Args, item)
+			}
+			p.skipEnds()
+			if p.peek().Text != "," {
+				break
+			}
+			p.next()
+		}
+		p.expect("}")
+	case t.Kind == "STRING" || t.Kind == "INT" || t.Kind == "FLOAT" || t.Kind == "IDENT":
+		left = &Expr{Kind: t.Kind, Text: t.Text, Line: t.Line}
+	case t.Text == "true" || t.Text == "false":
+		left = &Expr{Kind: "BOOL", Text: t.Text, Line: t.Line}
+	case t.Text == "!" || t.Text == "-":
+		left = &Expr{Kind: "UNARY", Text: t.Text, Args: []*Expr{p.expr(7)}, Line: t.Line}
+	case t.Text == "(":
+		left = p.expr(1)
+		p.expect(")")
+	default:
+		fail(t.Line, "Wert erwartet, %q gefunden", t.Text)
+	}
+	for {
+		op := p.peek()
+		prec := precedence[op.Text]
+		if op.Kind != "OP" || prec < min {
+			return left
+		}
+		p.next()
+		p.skipEnds()
+		left = &Expr{Kind: "BINARY", Text: op.Text, Args: []*Expr{left, p.expr(prec + 1)}, Line: op.Line}
+	}
+}
+
+// list liest durch Komma getrennte Werte bis zum Ende-Zeichen.
+func (p *parser) list(end string) []*Expr {
+	var out []*Expr
+	for p.skipEnds(); p.peek().Text != end; p.skipEnds() {
+		out = append(out, p.expr(1))
+		p.skipEnds()
+		if p.peek().Text != "," {
+			break
+		}
+		p.next()
+	}
+	p.expect(end)
+	return out
+}
+
+// mapType liest den Rest von map[string]int.
+func (p *parser) mapType() string {
+	for _, want := range []string{"[", "string", "]", "int"} {
+		if t := p.next(); t.Text != want {
+			fail(t.Line, "bisher gibt es nur map[string]int")
+		}
+	}
+	return "map"
+}
+
+// typ liest den Rest eines Typs: "[]" oder "[Größe]".
+func (p *parser) typ(base string) (string, *Expr) {
+	if p.peek().Text != "[" {
+		return base, nil
+	}
+	p.next()
+	var size *Expr
+	if p.peek().Text != "]" {
+		size = p.expr(1)
+	}
+	p.expect("]")
+	if base != "int" && base != "float" {
+		fail(p.peek().Line, "Arrays gibt es bisher nur für int und float")
+	}
+	return base + "[]", size
+}
+
+func (p *parser) condition() *Expr {
+	p.expect("(")
+	e := p.expr(1)
+	p.expect(")")
+	return e
+}
+
+func (p *parser) block() []*Stmt {
+	p.expect("{")
+	var list []*Stmt
+	for p.skipEnds(); p.peek().Text != "}"; p.skipEnds() {
+		list = append(list, p.stmt())
+		if end := p.peek(); end.Kind != "END" && end.Text != "}" {
+			fail(end.Line, "Zeilenende erwartet, %q gefunden", end.Text)
+		}
+	}
+	p.expect("}")
+	return list
+}
+
+// simple liest Deklaration, Zuweisung oder Println.
+func (p *parser) simple() *Stmt {
+	t := p.next()
+	s := &Stmt{Line: t.Line}
+	if t.Text == "const" {
+		s.Const, t = true, p.next()
+		if !isType(t.Text) && t.Text != "map" {
+			fail(t.Line, "nach const kommt ein Typ")
+		}
+	}
+	switch {
+	case isType(t.Text) || t.Text == "map":
+		s.Kind = "DECL"
+		if t.Text == "map" {
+			s.Type = p.mapType()
+		} else {
+			s.Type, s.Size = p.typ(t.Text)
+		}
+		name := p.next()
+		if name.Kind != "IDENT" {
+			fail(name.Line, "Name erwartet")
+		}
+		s.Name = name.Text
+		if p.peek().Text == "=" {
+			p.next()
+			s.Value = p.expr(1)
+		}
+	case t.Text == "fmt":
+		p.pos--
+		s.Kind, s.Value = "CALL", p.expr(1)
+	case t.Kind == "IDENT" && p.peek().Text == "(":
+		p.pos--
+		s.Kind, s.Value = "CALL", p.expr(1)
+	case t.Kind == "IDENT":
+		s.Kind, s.Name = "ASSIGN", t.Text
+		if p.peek().Text == "[" {
+			p.next()
+			s.Index = p.expr(1)
+			p.expect("]")
+		}
+		op := p.next()
+		s.Op = op.Text
+		switch op.Text {
+		case "++", "--":
+		case "=", "+=", "-=", "*=", "/=":
+			s.Value = p.expr(1)
+		default:
+			fail(op.Line, "Zuweisung erwartet, %q gefunden", op.Text)
+		}
+	default:
+		fail(t.Line, "%q wird noch nicht unterstützt", t.Text)
+	}
+	return s
+}
+
+func (p *parser) stmt() *Stmt {
+	t := p.peek()
+	s := &Stmt{Line: t.Line}
+	switch t.Text {
+	case "break", "continue":
+		p.next()
+		s.Kind = strings.ToUpper(t.Text)
+	case "return":
+		p.next()
+		s.Kind = "RETURN"
+		if k := p.peek(); k.Kind != "END" && k.Text != "}" {
+			s.Value = p.expr(1)
+		}
+	case "{":
+		s.Kind, s.Body = "BLOCK", p.block()
+	case "if":
+		p.next()
+		s.Kind, s.Value, s.Body = "IF", p.condition(), p.block()
+		mark := p.pos
+		p.skipEnds()
+		if p.peek().Text != "else" {
+			p.pos = mark
+			return s
+		}
+		p.next()
+		if p.peek().Text == "if" {
+			s.Else = []*Stmt{p.stmt()}
+		} else {
+			s.Else = p.block()
+		}
+	case "while":
+		p.next()
+		s.Kind, s.Value, s.Body = "LOOP", p.condition(), p.block()
+	case "par":
+		p.next()
+		if p.peek().Text != "for" {
+			fail(t.Line, "nach par kommt for")
+		}
+		loop := p.stmt()
+		loop.Par = true
+		return loop
+	case "for":
+		p.next()
+		s.Kind = "LOOP"
+		p.expect("(")
+		if p.peek().Text != ";" {
+			s.Init = p.simple()
+		}
+		p.expect(";")
+		if p.peek().Text != ";" {
+			s.Value = p.expr(1)
+		}
+		p.expect(";")
+		if p.peek().Text != ")" {
+			s.Post = p.simple()
+		}
+		p.expect(")")
+		s.Body = p.block()
+	default:
+		return p.simple()
+	}
+	return s
+}
+
+func (p *parser) function() *Func {
+	t := p.next()
+	if t.Text != "void" && !isType(t.Text) {
+		fail(t.Line, "Funktion erwartet, %q gefunden", t.Text)
+	}
+	name := p.next()
+	if name.Kind != "IDENT" {
+		fail(name.Line, "Funktionsname erwartet")
+	}
+	f := &Func{Ret: t.Text, Name: name.Text, Line: t.Line}
+	p.expect("(")
+	for p.skipEnds(); p.peek().Text != ")"; p.skipEnds() {
+		var a Param
+		k := p.next()
+		if k.Text == "const" {
+			a.Const, k = true, p.next()
+		}
+		if !isType(k.Text) && k.Text != "map" {
+			fail(k.Line, "Typ erwartet, %q gefunden", k.Text)
+		}
+		var size *Expr
+		if k.Text == "map" {
+			a.Type = p.mapType()
+		} else {
+			a.Type, size = p.typ(k.Text)
+		}
+		n := p.next()
+		if n.Kind != "IDENT" || size != nil {
+			fail(n.Line, "Parameter falsch geschrieben")
+		}
+		a.Name = n.Text
+		f.Params = append(f.Params, a)
+		if p.peek().Text != "," {
+			break
+		}
+		p.next()
+	}
+	p.expect(")")
+	f.Body = p.block()
+	return f
+}
+
+// Parse liest: package, import "fmt" und beliebig viele Funktionen.
+func Parse(toks []Token) (funcs []*Func, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = r.(error)
+		}
+	}()
+	p := &parser{toks: toks}
+	p.expect("package")
+	p.expect("main")
+	p.skipEnds()
+	if p.peek().Text == "import" {
+		p.next()
+		p.expect(`"fmt"`)
+		p.hasFmt = true
+	}
+	for p.skipEnds(); p.peek().Kind != "EOF"; p.skipEnds() {
+		funcs = append(funcs, p.function())
+	}
+	return funcs, nil
+}

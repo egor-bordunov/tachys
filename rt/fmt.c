@@ -1,0 +1,49 @@
+// Die Bibliothek fmt. Jeder Thread sammelt seinen Text in einem eigenen Puffer,
+// damit sich Ausgaben aus "par for" nicht innerhalb einer Zeile mischen.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static _Thread_local char *buf;
+static _Thread_local size_t len, cap;
+
+static void append(const char *s, size_t n) {
+    if (len + n + 1 > cap) {
+        cap = (len + n + 1) * 2;
+        buf = realloc(buf, cap);
+        if (!buf) abort();
+    }
+    memcpy(buf + len, s, n);
+    len += n;
+    buf[len] = 0;
+}
+
+void fmt_str(const char *s) { append(s, strlen(s)); }
+void fmt_int(int v) { char t[16]; append(t, snprintf(t, sizeof t, "%d", v)); }
+void fmt_float(double v) { char t[32]; append(t, snprintf(t, sizeof t, "%g", v)); }
+void fmt_bool(int v) { fmt_str(v ? "true" : "false"); }
+
+void fmt_print(void) {
+    if (len) fwrite(buf, 1, len, stdout);
+    len = 0;
+}
+
+// Gibt den gesammelten Text als neuen String zurück.
+char *fmt_take(void) {
+    char *s = malloc(len + 1);
+    if (!s) abort();
+    if (len) memcpy(s, buf, len);
+    s[len] = 0;
+    len = 0;
+    return s;
+}
+
+// "a" + "b"
+char *str_concat(const char *a, const char *b) {
+    size_t x = strlen(a), y = strlen(b);
+    char *s = malloc(x + y + 1);
+    if (!s) abort();
+    memcpy(s, a, x);
+    memcpy(s + x, b, y + 1);
+    return s;
+}
