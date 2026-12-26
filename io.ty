@@ -1,0 +1,31 @@
+package main
+
+import "fmt"
+import "io"
+
+void schreibe(string pfad) {
+    file f = io.Open(pfad, "w")
+    for (int i = 1; i <= 3; i++) {
+        io.Writeln(f, "Zeile {int:02}", i)
+    }
+}
+
+void main() {
+    schreibe("demo.txt")
+
+    file f = io.Open("demo.txt", "r")
+    if (!io.Ok(f)) {
+        fmt.Println("Kann demo.txt nicht öffnen")
+        return
+    }
+    while (!io.EOF(f)) {
+        fmt.Println(io.ReadLine(f))
+    }
+
+    fmt.Println("Pi: {float:.2}, hex: {int:x}, [{string:-6}]", 3.14159, 255, "ab")
+
+    fmt.Print("Wie alt bist du? ")
+    int alter = fmt.ReadInt()
+    fmt.Println("Nächstes Jahr: {int}", alter + 1)
+    fmt.Println(io.Remove("demo.txt"))
+}

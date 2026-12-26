@@ -90,4 +90,31 @@ void main() {
 }
 ```
 
+## 6. Dateien
+
+```
+package main
+
+import "fmt"
+import "io"
+
+void main() {
+    file aus = io.Open("notiz.txt", "w")
+    io.Writeln(aus, "Note: {float:.1}", 1.7)
+    io.Close(aus)
+
+    fmt.Println("gespeichert")
+}
+```
+
+`io.Close` schreibt alles auf die Platte. Vergisst du es, passiert das am Ende des
+Blocks von selbst. Gelesen wird so, direkt nach dem `io.Close`:
+
+```
+file ein = io.Open("notiz.txt", "r")
+while (!io.EOF(ein)) {
+    fmt.Println(io.ReadLine(ein))
+}
+```
+
 Mehr steht in der [README](README.md).

@@ -95,7 +95,7 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 		}
 		for k, a := range e.Args {
 			v, ok := outer(a.Text)
-			if ok && v.typ == "map" && a.Kind == "IDENT" {
+			if ok && isRef(v.typ) && a.Kind == "IDENT" {
 				if f := g.funcs[e.Text]; f != nil && k < len(f.Params) && !f.Params[k].Const {
 					fail(e.Line, "%s darf in par for nicht verändert werden", a.Text)
 				}
@@ -126,7 +126,7 @@ func (g *gen) parFor(s *Stmt) {
 	for _, name := range used {
 		v := g.lookup(name, s.Line)
 		vars = append(vars, v)
-		if v.typ == "map" {
+		if isRef(v.typ) {
 			types, values = append(types, "ptr"), append(values, v.ptr)
 		} else if v.size != "" {
 			types, values = append(types, "ptr", "i32"), append(values, v.ptr, v.size)
@@ -165,7 +165,7 @@ func (g *gen) parFor(s *Stmt) {
 	}
 	for n, name := range used {
 		v := vars[n]
-		if v.typ == "map" {
+		if isRef(v.typ) {
 			v.ptr = load()
 		} else if v.size != "" {
 			v.ptr = load()

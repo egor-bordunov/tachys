@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-var llType = map[string]string{"int": "i32", "float": "float", "bool": "i1", "string": "ptr", "void": "void", "map": "ptr"}
+var llType = map[string]string{"int": "i32", "float": "float", "bool": "i1", "string": "ptr", "void": "void", "map": "ptr", "file": "ptr"}
 
 // Bei Arrays ist ptr der erste Eintrag und size die Länge.
 type variable struct {
@@ -176,8 +176,8 @@ func (g *gen) value(e *Expr) (string, string) {
 		fail(e.Line, "{...} geht nur bei der Deklaration eines Arrays")
 	case "IDENT":
 		v := g.lookup(e.Text, e.Line)
-		if v.typ == "map" {
-			fail(e.Line, "%s ist eine map", e.Text)
+		if isRef(v.typ) {
+			fail(e.Line, "%s kann man so nicht benutzen", e.Text)
 		}
 		if v.size != "" {
 			fail(e.Line, "%s ist ein Array", e.Text)
@@ -227,6 +227,9 @@ func (g *gen) element(name string, index *Expr, line int) (string, string) {
 	return elem, g.op("getelementptr inbounds %s, ptr %s, i64 %s", llType[elem], v.ptr, wide)
 }
 
+// isRef: wird als Referenz weitergegeben.
+func isRef(t string) bool { return t == "map" || t == "file" }
+
 func (g *gen) key(e *Expr) string {
 	t, v := g.value(e)
 	if t != "string" {
@@ -244,8 +247,8 @@ func (g *gen) mapArg(e *Expr) variable {
 }
 
 func (g *gen) call(e *Expr) (string, string) {
-	if strings.HasPrefix(e.Text, "fmt.") {
-		return g.fmtCall(e)
+	if strings.Contains(e.Text, ".") {
+		return g.libraryCall(e)
 	}
 	switch e.Text {
 	case "has":
@@ -314,8 +317,11 @@ func (g *gen) call(e *Expr) (string, string) {
 			args = append(args, "ptr "+v.ptr, "i32 "+v.size)
 			continue
 		}
-		if p.Type == "map" {
-			m := g.mapArg(a)
+		if isRef(p.Type) {
+			m := g.lookup(a.Text, e.Line)
+			if a.Kind != "IDENT" || m.typ != p.Type {
+				fail(e.Line, "%s erwartet %s", p.Name, p.Type)
+			}
 			if m.constant && !p.Const {
 				fail(e.Line, "%s ist const", a.Text)
 			}
@@ -482,6 +488,16 @@ func (g *gen) stmt(s *Stmt) {
 		if _, ok := scope[s.Name]; ok {
 			fail(s.Line, "%s ist schon deklariert", s.Name)
 		}
+		if s.Type == "file" {
+			v := s.Value
+			if v == nil || v.Kind != "CALL" || v.Text != "io.Open" {
+				fail(s.Line, `eine Datei beginnt mit io.Open("name", "r")`)
+			}
+			_, f := g.value(v)
+			g.own("call void @io_drop(ptr %s)", f)
+			scope[s.Name] = variable{typ: "file", ptr: f, constant: s.Const}
+			return
+		}
 		if s.Type == "map" {
 			scope[s.Name] = g.declareMap(s)
 			return
@@ -516,6 +532,9 @@ func (g *gen) stmt(s *Stmt) {
 		dst := g.lookup(s.Name, s.Line)
 		if dst.constant {
 			fail(s.Line, "%s ist const", s.Name)
+		}
+		if dst.typ == "file" {
+			fail(s.Line, "eine Datei kann man nicht neu zuweisen")
 		}
 		if dst.typ == "map" {
 			g.mapAssign(s, dst)
@@ -647,7 +666,7 @@ func (g *gen) function(f *Func) string {
 			continue
 		}
 		params = append(params, llType[p.Type]+" "+reg)
-		if p.Type == "map" {
+		if isRef(p.Type) {
 			scope[p.Name] = variable{typ: p.Type, ptr: reg, constant: p.Const}
 			continue
 		}
@@ -682,6 +701,11 @@ func Generate(funcs []*Func) (ir string, err error) {
 		}
 		g.funcs[f.Name] = f
 	}
+	for _, f := range funcs {
+		if f.Ret == "map" {
+			return "", fmt.Errorf("Zeile %d: map kann man nicht zurückgeben", f.Line)
+		}
+	}
 	if m, ok := g.funcs["main"]; !ok || m.Ret != "void" || len(m.Params) != 0 {
 		return "", fmt.Errorf("void main() fehlt")
 	}
@@ -689,5 +713,5 @@ func Generate(funcs []*Func) (ir string, err error) {
 	for _, f := range funcs {
 		out.WriteString(g.function(f))
 	}
-	return g.globals.String() + "\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare ptr @map_new()\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare i32 @map_get(ptr, ptr)\ndeclare void @map_set(ptr, ptr, i32)\ndeclare ptr @calloc(i64, i64)\ndeclare void @free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + out.String() + g.extra.String(), nil
+	return g.globals.String() + "\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare ptr @map_new()\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare i32 @map_get(ptr, ptr)\ndeclare void @map_set(ptr, ptr, i32)\ndeclare ptr @calloc(i64, i64)\ndeclare void @free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + libDeclarations() + out.String() + g.extra.String(), nil
 }

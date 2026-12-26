@@ -22,7 +22,7 @@ Neue Nutzer beginnen mit dem [Guide](GUIDE.md).
 ### Programmaufbau
 
 Ein Programm ist eine Datei mit der Endung `.ty`: zuerst `package main`, dann
-optional `import "fmt"`, dann Funktionen. `void main()` ist der Start.
+optional `import "fmt"` und `import "io"`, dann Funktionen. `void main()` ist der Start.
 Zeilenenden beenden Anweisungen; Semikolons stehen nur im Kopf von `for`.
 Kommentare beginnen mit `//`.
 
@@ -70,16 +70,33 @@ Arrays und Maps können nicht zurückgegeben oder neu zugewiesen werden.
 
 Ein fehlender Schlüssel liefert `0`.
 
-### fmt
+### fmt: Ausgabe und Eingabe
 
 | Aufruf | Wirkung |
 |---|---|
-| `fmt.Print(...)` | ausgeben |
-| `fmt.Println(...)` | ausgeben mit Zeilenende |
-| `fmt.Sprint(...)` | als `string` zurückgeben |
+| `fmt.Print`, `fmt.Println` | ausgeben |
+| `fmt.Sprint`, `fmt.Sprintln` | als `string` zurückgeben |
+| `fmt.ReadLine()`, `ReadInt()`, `ReadFloat()` | eine Zeile lesen |
+| `fmt.ReadByte()`, `PutByte(c)` | einzelnes Byte (`-1` am Ende) |
+| `fmt.EOF()` | ist die Eingabe zu Ende? |
+| `fmt.ToInt(s)`, `ToFloat(s)` | Text in Zahl (ungültig ergibt 0) |
 
-Der erste Text darf die Platzhalter `{int}`, `{float}`, `{string}`, `{bool}`
-enthalten. Ohne Platzhalter werden alle Werte mit Leerzeichen getrennt.
+Der erste Text darf Platzhalter enthalten: `{int}`, `{float}`, `{string}`, `{bool}`.
+Angaben nach `:` steuern die Form: `{float:.2}`, `{int:05}`, `{int:x}`, `{string:-8}`.
+Ohne Platzhalter werden die Werte mit Leerzeichen getrennt.
+
+### io: Dateien
+
+`import "io"`. Eine Datei wird am Ende ihres Blocks automatisch geschlossen, früher mit `io.Close(f)`.
+
+| Aufruf | Wirkung |
+|---|---|
+| `file f = io.Open(pfad, "r")` | öffnen (`"r"`, `"w"`, `"a"`, wie in C) |
+| `io.Ok(f)`, `io.Error(f)`, `io.EOF(f)` | Zustand prüfen |
+| `io.ReadLine(f)`, `io.ReadByte(f)` | lesen |
+| `io.Write(f, ...)`, `io.Writeln(f, ...)`, `io.WriteByte(f, c)` | schreiben |
+| `io.Seek(f, pos)`, `io.Tell(f)`, `io.Rewind(f)` | Position |
+| `io.Remove(pfad)`, `io.Rename(alt, neu)` | verwalten, liefert `bool` |
 
 ### par for
 
@@ -95,7 +112,7 @@ Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal
 
 - Array-Grenzen werden **nicht** geprüft.
 - Überlauf von `int` und Division durch 0 sind undefiniert.
-- Neu erzeugte Strings (`+`, `fmt.Sprint`) werden noch nicht freigegeben.
+- Neu erzeugte Strings (`+`, `Sprint`, `ReadLine`) werden noch nicht freigegeben.
 
 ## Noch nicht vorhanden
 
@@ -117,6 +134,6 @@ Compiler werden übersprungen. Ergebnisse hängen stark vom Rechner ab.
 |---|---|
 | `lexer.go` | Quelltext in Tokens |
 | `parser.go` | Syntaxbaum |
-| `codegen.go`, `par.go`, `fmt.go` | Typprüfung und LLVM-IR |
+| `codegen.go`, `par.go`, `fmt.go`, `lib.go` | Typprüfung und LLVM-IR |
 | `main.go` | ruft clang auf |
-| `rt/` | Laufzeit in C (Threads, fmt, Map) |
+| `rt/` | Laufzeit in C (Threads, fmt, io, Map) |

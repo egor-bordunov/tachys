@@ -16,7 +16,7 @@ type Token struct {
 var keywords = map[string]bool{
 	"package": true, "import": true, "const": true, "par": true,
 	"if": true, "else": true, "for": true, "while": true, "break": true, "continue": true, "return": true,
-	"true": true, "false": true, "map": true, "void": true,
+	"true": true, "false": true, "map": true, "file": true, "void": true,
 	"int": true, "float": true, "bool": true, "char": true, "string": true,
 }
 
@@ -34,7 +34,7 @@ func endsStatement(t Token) bool {
 		return true
 	case "KEYWORD":
 		switch t.Text {
-		case "return", "break", "continue", "true", "false", "int", "float", "bool", "char", "string":
+		case "return", "break", "continue", "true", "false", "int", "float", "bool", "char", "string", "file":
 			return true
 		}
 	case "OP":

@@ -43,7 +43,7 @@ func build(file string) error {
 	}
 	defer os.RemoveAll(dir)
 	args := []string{"-O3", "-march=native", "-Wno-override-module", out + ".ll", "-pthread", "-o", out}
-	for _, name := range []string{"par.c", "fmt.c", "map.c"} {
+	for _, name := range []string{"par.c", "fmt.c", "map.c", "io.c"} {
 		code, err := runtime.ReadFile("rt/" + name)
 		if err != nil {
 			return err

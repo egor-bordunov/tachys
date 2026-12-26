@@ -47,12 +47,14 @@ type Func struct {
 	Line      int
 }
 
-func isType(s string) bool { return s == "int" || s == "float" || s == "bool" || s == "string" }
+func isType(s string) bool {
+	return s == "int" || s == "float" || s == "bool" || s == "string" || s == "file"
+}
 
 type parser struct {
-	hasFmt bool
-	toks   []Token
-	pos    int
+	imports map[string]bool
+	toks    []Token
+	pos     int
 }
 
 func (p *parser) peek() Token { return p.toks[p.pos] }
@@ -87,14 +89,14 @@ func (p *parser) expr(min int) *Expr {
 	t := p.next()
 	var left *Expr
 	switch {
-	case t.Text == "fmt" && p.peek().Text == ".":
-		if !p.hasFmt {
-			fail(t.Line, `import "fmt" fehlt`)
+	case (t.Text == "fmt" || t.Text == "io") && p.peek().Text == ".":
+		if !p.imports[t.Text] {
+			fail(t.Line, "import %q fehlt", t.Text)
 		}
 		p.next()
 		name := p.next()
 		p.expect("(")
-		left = &Expr{Kind: "CALL", Text: "fmt." + name.Text, Args: p.list(")"), Line: t.Line}
+		left = &Expr{Kind: "CALL", Text: t.Text + "." + name.Text, Args: p.list(")"), Line: t.Line}
 	case t.Text == "map":
 		fail(t.Line, "map gibt es nur als map[string]int")
 	case t.Kind == "IDENT" && p.peek().Text == "(" || t.Text == "int" || t.Text == "float":
@@ -235,7 +237,7 @@ func (p *parser) simple() *Stmt {
 			p.next()
 			s.Value = p.expr(1)
 		}
-	case t.Text == "fmt":
+	case (t.Text == "fmt" || t.Text == "io") && p.peek().Text == ".":
 		p.pos--
 		s.Kind, s.Value = "CALL", p.expr(1)
 	case t.Kind == "IDENT" && p.peek().Text == "(":
@@ -329,7 +331,7 @@ func (p *parser) stmt() *Stmt {
 
 func (p *parser) function() *Func {
 	t := p.next()
-	if t.Text != "void" && !isType(t.Text) {
+	if t.Text != "void" && (!isType(t.Text) || t.Text == "file") {
 		fail(t.Line, "Funktion erwartet, %q gefunden", t.Text)
 	}
 	name := p.next()
@@ -376,14 +378,17 @@ func Parse(toks []Token) (funcs []*Func, err error) {
 			err = r.(error)
 		}
 	}()
-	p := &parser{toks: toks}
+	p := &parser{toks: toks, imports: map[string]bool{}}
 	p.expect("package")
 	p.expect("main")
 	p.skipEnds()
-	if p.peek().Text == "import" {
+	for p.skipEnds(); p.peek().Text == "import"; p.skipEnds() {
 		p.next()
-		p.expect(`"fmt"`)
-		p.hasFmt = true
+		t := p.next()
+		if t.Text != `"fmt"` && t.Text != `"io"` {
+			fail(t.Line, `bisher gibt es nur "fmt" und "io"`)
+		}
+		p.imports[strings.Trim(t.Text, `"`)] = true
 	}
 	for p.skipEnds(); p.peek().Kind != "EOF"; p.skipEnds() {
 		funcs = append(funcs, p.function())

@@ -47,3 +47,25 @@ char *str_concat(const char *a, const char *b) {
     memcpy(s + x, b, y + 1);
     return s;
 }
+
+// Mit Formatangabe, z. B. {float:.2}. Der Compiler baut und prüft das Format.
+#define FORMATTED(name, type)                                   \
+    void name(const char *f, type v) {                          \
+        int n = snprintf(0, 0, f, v);                           \
+        char *t = malloc((size_t)n + 1);                        \
+        if (!t) abort();                                        \
+        snprintf(t, (size_t)n + 1, f, v);                       \
+        append(t, (size_t)n);                                   \
+        free(t);                                                \
+    }
+FORMATTED(fmtf_int, int)
+FORMATTED(fmtf_float, double)
+FORMATTED(fmtf_str, const char *)
+
+FILE *io_handle(void *h);
+
+void fmt_write(void *h) {
+    FILE *f = io_handle(h);
+    if (f && len) fwrite(buf, 1, len, f);
+    len = 0;
+}
