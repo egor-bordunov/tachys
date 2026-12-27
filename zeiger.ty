@@ -1,0 +1,101 @@
+package main
+
+import "fmt"
+
+enum Code { OK = 200, NICHT_DA = 404, DANACH, MINUS = -1 }
+
+struct Node {
+    int wert
+    Node* next
+}
+
+struct Spieler {
+    string name
+    int[3] treffer
+    int punkte
+}
+
+void (Spieler* s) triff(int i, int p) {
+    s.treffer[i] += p
+    s.punkte += p
+}
+
+int (Spieler s) summe() {
+    int x = 0
+    for (int i = 0; i < len(s.treffer); i++) {
+        x += s.treffer[i]
+    }
+    return x
+}
+
+int[] quadrate(int n) {
+    int[n] a
+    for (int i = 0; i < n; i++) {
+        a[i] = i * i
+    }
+    return a
+}
+
+int[] doppelt(const int[] a) {
+    return a
+}
+
+Node* neu(int w, Node* next) {
+    Node* n = new(Node)
+    n.wert = w
+    n.next = next
+    return n
+}
+
+void setze(int* p) {
+    *p = 42
+    *p += 1
+}
+
+void main() {
+    Code c = NICHT_DA
+    Code leer
+    fmt.Println(c, int(c), DANACH, int(DANACH), MINUS, leer)
+
+    int x = 1
+    setze(&x)
+    int* p = &x
+    fmt.Println(x, *p, p == null)
+
+    Node* liste = null
+    for (int i = 0; i < 5; i++) {
+        liste = neu(i, liste)
+    }
+    while (liste != null) {
+        fmt.Print(liste.wert)
+        Node* alt = liste
+        liste = liste.next
+        free(alt)
+    }
+    fmt.Println()
+
+    Spieler a = {"Anna", {1, 2, 3}, 0}
+    Spieler kopie = a
+    a.triff(1, 10)
+    fmt.Println(a.treffer[1], a.punkte, a.summe(), kopie.treffer[1], len(a.treffer))
+
+    Spieler[2] team
+    team[1].triff(2, 7)
+    Spieler* sp = &team[1]
+    sp.triff(2, 1)
+    sp.treffer[0] = 5
+    fmt.Println(team[1].treffer[2], team[1].treffer[0], team[1].summe(), sp.punkte)
+
+    int[] q = quadrate(6)
+    int[] d = doppelt(q)
+    d[5] = 0
+    fmt.Println(len(q), q[5], d[5])
+    for (int i = 0; i < 1000; i++) {
+        int[] t = quadrate(100)
+        t[0] = 1
+    }
+    par for (int i = 0; i < 2000; i++) {
+        Spieler s
+        s.treffer[0] = i
+    }
+}

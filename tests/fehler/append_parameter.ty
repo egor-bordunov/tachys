@@ -1,0 +1,6 @@
+// append geht nur
+package main
+void f(int[] a) {
+    append(a, 1)
+}
+void main() {}

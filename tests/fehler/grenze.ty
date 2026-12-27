@@ -1,0 +1,7 @@
+// Index 3, aber die Länge ist 3
+package main
+void main() {
+    int[] a = {1, 2, 3}
+    int i = 3
+    a[i] = 0
+}

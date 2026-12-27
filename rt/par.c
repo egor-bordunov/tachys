@@ -1,4 +1,5 @@
 // Laufzeit für "par for": verteilt die Schleife in Häppchen auf alle Kerne.
+#include "mem.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <unistd.h>

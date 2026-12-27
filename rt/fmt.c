@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "mem.h"
 
 static _Thread_local char *buf;
 static _Thread_local size_t len, cap;
@@ -30,7 +31,7 @@ void fmt_print(void) {
 
 // Gibt den gesammelten Text als neuen String zurück.
 char *fmt_take(void) {
-    char *s = malloc(len + 1);
+    char *s = STR_ALLOC(len + 1);
     if (!s) abort();
     if (len) memcpy(s, buf, len);
     s[len] = 0;
@@ -41,7 +42,7 @@ char *fmt_take(void) {
 // "a" + "b"
 char *str_concat(const char *a, const char *b) {
     size_t x = strlen(a), y = strlen(b);
-    char *s = malloc(x + y + 1);
+    char *s = STR_ALLOC(x + y + 1);
     if (!s) abort();
     memcpy(s, a, x);
     memcpy(s + x, b, y + 1);
@@ -76,7 +77,7 @@ void fmt_char(int c) { char x = (char)c; append(&x, 1); }
 
 // Neuer String aus n Zeichen, für string(c) und string(char[]).
 char *str_from(const char *p, int n) {
-    char *s = malloc((size_t)n + 1);
+    char *s = STR_ALLOC((size_t)n + 1);
     if (!s) abort();
     if (n) memcpy(s, p, n);
     s[n] = 0;

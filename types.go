@@ -18,6 +18,7 @@ type StructDef struct {
 type EnumDef struct {
 	Name   string
 	Values []string
+	Nums   []int
 	Line   int
 }
 
@@ -91,9 +92,15 @@ func (p *parser) structBody(s *StructDef) {
 	p.expect("{")
 	for p.skipEnds(); p.peek().Text != "}"; p.skipEnds() {
 		t := p.next()
-		typ := p.base(t)
-		if !p.isType(t.Text) || typ == "file" {
+		if !p.isType(t.Text) || t.Text == "file" {
 			fail(t.Line, "%q geht nicht als Typ eines Feldes", t.Text)
+		}
+		typ, size := p.typ(p.base(t))
+		if strings.HasSuffix(typ, "[]") {
+			if size == nil || size.Kind != "INT" {
+				fail(t.Line, "ein Array im struct braucht eine feste Größe wie int[4]")
+			}
+			typ = strings.TrimSuffix(typ, "[]") + "[" + size.Text + "]"
 		}
 		n := p.name()
 		s.Fields = append(s.Fields, Field{typ, n.Text})
@@ -111,6 +118,24 @@ func (p *parser) enumBody(e *EnumDef) {
 	p.expect("{")
 	for p.skipEnds(); p.peek().Text != "}"; p.skipEnds() {
 		e.Values = append(e.Values, p.name().Text)
+		n := 0
+		if len(e.Nums) > 0 {
+			n = e.Nums[len(e.Nums)-1] + 1
+		}
+		if p.peek().Text == "=" {
+			p.next()
+			sign := ""
+			if p.peek().Text == "-" {
+				sign = p.next().Text
+			}
+			t := p.next()
+			v, err := strconv.ParseInt(sign+t.Text, 10, 32)
+			if err != nil {
+				fail(t.Line, "ein enum-Wert braucht eine ganze Zahl")
+			}
+			n = int(v)
+		}
+		e.Nums = append(e.Nums, n)
 		p.skipEnds()
 		if p.peek().Text == "," {
 			p.next()
@@ -131,7 +156,7 @@ func (p *parser) typeDecl(prog *Program) {
 			old := p.next()
 			p.base(old)
 			n := p.name()
-			if !p.isType(old.Text) || p.resolve(old.Text) == "file" || p.peek().Text == "[" {
+			if !p.isType(old.Text) || isHandle(p.resolve(old.Text)) || p.peek().Text == "[" {
 				fail(n.Line, "typedef geht mit int, float, bool, string, struct und enum")
 			}
 			return
@@ -174,6 +199,7 @@ type enumValue struct {
 // declareTypes prüft alle Typen und liefert ihre LLVM-Definitionen.
 func (g *gen) declareTypes(prog *Program) string {
 	g.structs, g.enums, g.values = map[string]*StructDef{}, map[string]bool{}, map[string]enumValue{}
+	g.first = map[string]int{}
 	var out strings.Builder
 	claim := func(name string, line int) {
 		if _, ok := llType[name]; ok {
@@ -183,15 +209,23 @@ func (g *gen) declareTypes(prog *Program) string {
 	for _, e := range prog.Enums {
 		claim(e.Name, e.Line)
 		llType[e.Name], g.enums[e.Name] = "i32", true
-		var names []string
+		var cases, blocks strings.Builder
+		used := map[int]bool{}
 		for i, v := range e.Values {
+			n := e.Nums[i]
 			if _, ok := g.values[v]; ok {
 				fail(e.Line, "den enum-Wert %s gibt es schon", v)
 			}
-			g.values[v] = enumValue{e.Name, i}
-			names = append(names, "ptr "+g.text(v))
+			if used[n] {
+				fail(e.Line, "die Nummer %d ist im enum doppelt", n)
+			}
+			used[n] = true
+			g.values[v] = enumValue{e.Name, n}
+			fmt.Fprintf(&cases, "i32 %d, label %%v%d ", n, i)
+			fmt.Fprintf(&blocks, "v%d:\n  ret ptr %s\n", i, g.text(v))
 		}
-		fmt.Fprintf(&out, "@enum.%s = private constant [%d x ptr] [%s]\n", e.Name, len(names), strings.Join(names, ", "))
+		g.first[e.Name] = e.Nums[0]
+		fmt.Fprintf(&out, "define internal ptr @enum.%s(i32 %%n) {\n  switch i32 %%n, label %%other [ %s]\n%sother:\n  ret ptr %s\n}\n", e.Name, cases.String(), blocks.String(), g.text("?"))
 	}
 	for _, s := range prog.Structs {
 		claim(s.Name, s.Line)
@@ -204,7 +238,11 @@ func (g *gen) declareTypes(prog *Program) string {
 		}
 		open[s.Name] = true
 		for _, f := range s.Fields {
-			if inner := g.structs[f.Type]; inner != nil {
+			name := f.Type
+			if elem, _, ok := fixed(name); ok {
+				name = elem
+			}
+			if inner := g.structs[name]; inner != nil {
 				check(inner, open)
 			}
 		}
@@ -219,6 +257,7 @@ func (g *gen) declareTypes(prog *Program) string {
 				fail(s.Line, "Feld %s ist doppelt", f.Name)
 			}
 			seen[f.Name] = true
+			g.register(f.Type, s.Line)
 			types = append(types, llType[f.Type])
 		}
 		fmt.Fprintf(&out, "%%t.%s = type { %s }\n", s.Name, strings.Join(types, ", "))
@@ -249,8 +288,16 @@ func (g *gen) zero(t string) string {
 		return "false"
 	case t == "string":
 		return g.text("")
-	case isInt(t) || t == "char" || g.enums[t]:
+	case g.enums[t]:
+		return strconv.Itoa(g.first[t])
+	case isInt(t) || t == "char":
 		return "0"
+	case isPointer(t):
+		return "null"
+	}
+	if elem, n, ok := fixed(t); ok {
+		one := llType[elem] + " " + g.zero(elem)
+		return "[" + strings.TrimSuffix(strings.Repeat(one+", ", n), ", ") + "]"
 	}
 	s := g.structs[t]
 	var parts []string
@@ -271,6 +318,26 @@ func (g *gen) typed(e *Expr, want string) (string, string) {
 			fail(e.Line, "%s passt nicht in %s", text, want)
 		}
 		return want, text
+	}
+	if e.Kind == "NULL" && isPointer(want) {
+		return want, "null"
+	}
+	if elem, n, ok := fixed(want); ok && e.Kind == "LIST" {
+		v := g.zero(want)
+		if len(e.Args) == 0 {
+			return want, v
+		}
+		if e.Text == "map" || len(e.Args) != n {
+			fail(e.Line, "%s braucht {} oder %d Werte", want, n)
+		}
+		for i, a := range e.Args {
+			t, x := g.typed(a, elem)
+			if t != elem {
+				fail(e.Line, "im %s steht ein %s", want, t)
+			}
+			v = g.op("insertvalue %s %s, %s %s, %d", llType[want], v, llType[t], x, i)
+		}
+		return want, v
 	}
 	s := g.structs[want]
 	if s == nil || e.Kind != "LIST" {
@@ -295,6 +362,5 @@ func (g *gen) typed(e *Expr, want string) (string, string) {
 }
 
 func (g *gen) enumName(t, v string) string {
-	at := g.op("getelementptr ptr, ptr @enum.%s, i32 %s", t, v)
-	return g.op("load ptr, ptr %s", at)
+	return g.op("call ptr @enum.%s(i32 %s)", t, v)
 }

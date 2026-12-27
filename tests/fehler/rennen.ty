@@ -1,0 +1,8 @@
+// darfst du außen nur
+package main
+void main() {
+    int s = 0
+    par for (int i = 0; i < 5; i++) {
+        s += i
+    }
+}

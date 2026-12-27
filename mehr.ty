@@ -1,0 +1,51 @@
+package main
+
+import "fmt"
+import "strings"
+
+bool ziffer(char c) {
+    return c >= '0' && c <= '9'
+}
+
+char stern(char c) {
+    if (c == '-') {
+        return char(0)
+    }
+    if (ziffer(c)) {
+        return '*'
+    }
+    return c
+}
+
+void main() {
+    builder b = strings.NewBuilder()
+    for (int i = 0; i < 5; i++) {
+        strings.Write(b, fmt.Sprint(i))
+        strings.WriteByte(b, ',')
+    }
+    fmt.Println(strings.Text(b), strings.BuilderLen(b))
+    strings.Reset(b)
+    fmt.Println(strings.BuilderLen(b))
+
+    string s = "12abc34"
+    fmt.Println(strings.TrimFunc(s, ziffer), strings.TrimLeftFunc(s, ziffer), strings.TrimRightFunc(s, ziffer))
+    fmt.Println(strings.IndexFunc(s, ziffer), strings.LastIndexFunc(s, ziffer), strings.ContainsFunc("ab", ziffer))
+    fmt.Println(strings.Map(stern, "a1-b2"))
+    string[] f = strings.FieldsFunc("ab1cd22ef", ziffer)
+    fmt.Println(strings.Join(f, " "))
+
+    string[] paare = {"<", "&lt;", ">", "&gt;"}
+    fmt.Println(strings.ReplacePairs("<a>", paare))
+    fmt.Println(strings.ToUpper("grüße äöü éàç"), strings.ToLower("GRÜẞE ÄÖÜ"))
+
+    reader r = strings.NewReader("hü")
+    fmt.Println(strings.ReadByte(r), strings.ReadRune(r), strings.ReadByte(r), strings.ReaderLen(r))
+    strings.Seek(r, 0)
+    fmt.Println(strings.ReadByte(r))
+
+    int[] a = {1, 2, 3, 4}
+    int[3] z
+    fmt.Println(copy(z, a), z[0], z[2])
+    fill(z, 9)
+    fmt.Println(z[0], z[2])
+}

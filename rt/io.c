@@ -3,9 +3,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "mem.h"
 
 static char *copy(const char *s, size_t n) {
-    char *r = malloc(n + 1);
+    char *r = STR_ALLOC(n + 1);
     if (!r) abort();
     if (n) memcpy(r, s, n);
     r[n] = 0;
@@ -20,14 +21,14 @@ static char *read_line(FILE *f) {
     while (f && (c = fgetc(f)) != EOF && c != '\n') {
         if (n + 1 > cap) {
             cap = cap * 2 + 64;
-            s = realloc(s, cap);
+            s = RAW_REALLOC(s, cap);
             if (!s) abort();
         }
         s[n++] = (char)c;
     }
     if (n && s[n - 1] == '\r') n--;
     char *r = copy(s, n);
-    free(s);
+    RAW_FREE(s);
     return r;
 }
 
@@ -70,8 +71,8 @@ int io_remove(const char *path) { return remove(path) == 0; }
 int io_rename(const char *a, const char *b) { return rename(a, b) == 0; }
 
 char *in_readline(void) { return read_line(stdin); }
-int in_readint(void) { char *s = read_line(stdin); int v = (int)strtol(s, 0, 10); free(s); return v; }
-float in_readfloat(void) { char *s = read_line(stdin); float v = strtof(s, 0); free(s); return v; }
+int in_readint(void) { char *s = read_line(stdin); int v = (int)strtol(s, 0, 10); RAW_FREE(s); return v; }
+float in_readfloat(void) { char *s = read_line(stdin); float v = strtof(s, 0); RAW_FREE(s); return v; }
 int in_readbyte(void) { return getchar(); }
 int in_eof(void) { return io_eof(stdin); }
 void out_putbyte(int c) { putchar(c); }

@@ -151,7 +151,7 @@ func (g *gen) libraryCall(e *Expr) (string, string) {
 		if len(e.Args) == 0 {
 			fail(e.Line, "%s braucht eine Datei", e.Text)
 		}
-		file := g.fileArg(e.Args[0])
+		file := g.handleArg(e.Args[0], "file")
 		g.format(e.Line, e.Args[1:], newline)
 		g.emit("call void @fmt_write(ptr %s)", file)
 	default:

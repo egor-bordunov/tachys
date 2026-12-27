@@ -8,11 +8,13 @@ import (
 	"strings"
 )
 
-var llType = map[string]string{"int": "i32", "float": "float", "bool": "i1", "string": "ptr", "void": "void", "char": "i8", "int:8": "i8", "int:16": "i16", "int:64": "i64", "map": "ptr", "file": "ptr"}
+var llType = map[string]string{"int": "i32", "float": "float", "bool": "i1", "string": "ptr", "void": "void", "char": "i8", "int:8": "i8", "int:16": "i16", "int:64": "i64", "map": "ptr", "file": "ptr", "builder": "ptr", "reader": "ptr"}
 
 // Bei Arrays ist ptr der erste Eintrag und size die Länge.
 type variable struct {
 	typ, ptr, size string
+	data, count    string // Arrays, die mit append wachsen
+	room           string
 	constant       bool
 }
 
@@ -29,11 +31,13 @@ type gen struct {
 	scopes                 []map[string]variable
 	n                      int
 	funcs                  map[string]*Func
+	growing                map[string]bool
 	global                 map[string]variable
 	changesGlobals         map[string]bool
 	structs                map[string]*StructDef
 	enums                  map[string]bool
 	values                 map[string]enumValue
+	first                  map[string]int
 	current                *Func
 	owned                  [][]string // je Bereich die freizugebenden Arrays
 }
@@ -89,6 +93,10 @@ func unquote(e *Expr) string {
 func (g *gen) lookup(name string, line int) variable {
 	for i := len(g.scopes) - 1; i >= 0; i-- {
 		if v, ok := g.scopes[i][name]; ok {
+			if v.data != "" { // Adresse und Länge können sich geändert haben
+				v.ptr, v.size = g.op("load ptr, ptr %s", v.data), g.op("load i32, ptr %s", v.count)
+				v.data = ""
+			}
 			return v
 		}
 	}
@@ -131,7 +139,7 @@ func (g *gen) binary(op, t, a, b string, line int) (string, string) {
 		}
 		fail(line, "%s geht nicht mit string", op)
 	}
-	if g.structs[t] != nil {
+	if g.structs[t] != nil || strings.HasSuffix(t, "]") {
 		fail(line, "%s geht nicht mit einem struct, vergleiche die Felder", op)
 	}
 	if op == "==" || op == "!=" {
@@ -183,32 +191,27 @@ func (g *gen) value(e *Expr) (string, string) {
 			fail(e.Line, "%s passt nicht in float", e.Text)
 		}
 		return "float", floatConstant(f)
-	case "CALL":
+	case "NULL":
+		return "null", "null"
+	case "MALLOC":
+		return g.malloc(e)
+	case "SIZEOF":
+		g.register(e.Text, e.Line)
+		return "int", g.op("trunc i64 %s to i32", sizeOf(llType[e.Text]))
+	case "NEW":
+		return g.allocate(e)
+	case "CALL", "METHOD":
 		t, v := g.call(e)
 		if t == "void" {
 			fail(e.Line, "%s liefert keinen Wert", e.Text)
 		}
 		return t, v
-	case "INDEX":
-		if v := g.lookup(e.Text, e.Line); v.typ == "map" {
-			return "int", g.op("call i32 @map_get(ptr %s, ptr %s)", v.ptr, g.key(e.Args[0]))
-		}
-		if v := g.lookup(e.Text, e.Line); v.typ == "string" && v.size == "" {
-			s := g.op("load ptr, ptr %s", v.ptr)
-			it, i := g.value(e.Args[0])
-			if it != "int" {
-				fail(e.Line, "Index muss int sein")
-			}
-			return "char", g.op("load i8, ptr %s", g.op("getelementptr i8, ptr %s, i32 %s", s, i))
-		}
-		t, p := g.element(e.Text, e.Args[0], e.Line)
-		return t, g.op("load %s, ptr %s", llType[t], p)
+	case "INDEX", "AT":
+		return g.index(e)
 	case "LIST":
 		fail(e.Line, "{...} geht nur, wo ein Array oder struct erwartet wird")
 	case "FIELD":
-		t, v := g.value(e.Args[0])
-		i, ft := g.field(t, e.Text, e.Line)
-		return ft, g.op("extractvalue %s %s, %d", llType[t], v, i)
+		return g.load(g.addr(e))
 	case "IDENT":
 		if c, ok := g.values[e.Text]; ok && !g.declared(e.Text) {
 			return c.typ, strconv.Itoa(c.n)
@@ -222,6 +225,12 @@ func (g *gen) value(e *Expr) (string, string) {
 		}
 		return v.typ, g.op("load %s, ptr %s", llType[v.typ], v.ptr)
 	case "UNARY":
+		if e.Text == "&" {
+			return g.address(e.Args[0])
+		}
+		if e.Text == "*" {
+			return g.load(g.addr(e))
+		}
 		t, a := g.value(e.Args[0])
 		if e.Text == "!" && t == "bool" {
 			return t, g.op("xor i1 %s, true", a)
@@ -242,7 +251,7 @@ func (g *gen) value(e *Expr) (string, string) {
 	}
 	// Eine Zahl wie 5 passt sich der Größe der anderen Seite an.
 	var ta, a, tb, b string
-	if isLiteral(e.Args[0]) && !isLiteral(e.Args[1]) {
+	if (isLiteral(e.Args[0]) || e.Args[0].Kind == "NULL") && !isLiteral(e.Args[1]) {
 		tb, b = g.value(e.Args[1])
 		ta, a = g.typed(e.Args[0], tb)
 	} else {
@@ -283,12 +292,24 @@ func (g *gen) element(name string, index *Expr, line int) (string, string) {
 	if t != "int:64" {
 		wide = g.op("sext %s %s to i64", llType[t], i)
 	}
+	g.check(wide, v.size, line)
 	elem := strings.TrimSuffix(v.typ, "[]")
 	return elem, g.op("getelementptr inbounds %s, ptr %s, i64 %s", llType[elem], v.ptr, wide)
 }
 
+// Zahlen enthalten keine Zeiger, der Collector muss sie nicht durchsuchen.
+func allocator(llvm string) string {
+	switch llvm {
+	case "i1", "i8", "i16", "i32", "i64", "float":
+		return "tachys_calloc_atomic"
+	}
+	return "tachys_calloc"
+}
+
+func isHandle(t string) bool { return t == "file" || t == "builder" || t == "reader" }
+
 // isRef: wird als Referenz weitergegeben.
-func isRef(t string) bool { return t == "map" || t == "file" }
+func isRef(t string) bool { return t == "map" || isHandle(t) }
 
 func (g *gen) key(e *Expr) string {
 	t, v := g.value(e)
@@ -307,6 +328,9 @@ func (g *gen) mapArg(e *Expr) variable {
 }
 
 func (g *gen) call(e *Expr) (string, string) {
+	if e.Kind == "METHOD" {
+		return g.invoke(e)
+	}
 	if strings.Contains(e.Text, ".") {
 		return g.libraryCall(e)
 	}
@@ -314,6 +338,28 @@ func (g *gen) call(e *Expr) (string, string) {
 		return g.convert(e)
 	}
 	switch e.Text {
+	case "free":
+		if len(e.Args) != 1 {
+			fail(e.Line, "free braucht einen Zeiger")
+		}
+		t, v := g.value(e.Args[0])
+		if !isPointer(t) {
+			fail(e.Line, "free geht nur mit Zeigern aus new, Arrays werden von selbst freigegeben")
+		}
+		g.emit("call void @tachys_free(ptr %s)", v)
+		return "void", ""
+	case "append":
+		if g.funcs[e.Text] == nil {
+			return g.appendCall(e)
+		}
+	case "realloc":
+		if g.funcs[e.Text] == nil {
+			return g.reallocCall(e)
+		}
+	case "copy", "fill":
+		if g.funcs[e.Text] == nil {
+			return g.memory(e)
+		}
 	case "delete":
 		if len(e.Args) != 2 {
 			fail(e.Line, "delete braucht eine map und einen Schlüssel")
@@ -344,14 +390,27 @@ func (g *gen) call(e *Expr) (string, string) {
 			}
 		}
 		t, v := g.value(a)
+		if _, n, ok := fixed(t); ok {
+			return "int", strconv.Itoa(n)
+		}
 		if t != "string" {
 			fail(e.Line, "len geht nicht mit %s", t)
 		}
 		return "int", g.op("trunc i64 %s to i32", g.op("call i64 @strlen(ptr %s)", v))
 	}
-	f, ok := g.funcs[e.Text]
-	if !ok || e.Text == "main" {
-		fail(e.Line, "Funktion %s gibt es nicht", e.Text)
+	return g.invoke(e)
+}
+
+func (g *gen) invoke(e *Expr) (string, string) {
+	var objType, obj string
+	name := e.Text
+	if e.Kind == "METHOD" {
+		objType, obj = g.addr(e.Args[0])
+		name = strings.TrimSuffix(objType, "*") + "." + e.Text
+	}
+	f, ok := g.funcs[name]
+	if !ok || name == "main" {
+		fail(e.Line, "Funktion %s gibt es nicht", name)
 	}
 	if len(e.Args) != len(f.Params) {
 		fail(e.Line, "%s braucht %d Werte", f.Name, len(f.Params))
@@ -360,6 +419,10 @@ func (g *gen) call(e *Expr) (string, string) {
 	arrays := map[string]bool{} // Name -> wird verändert
 	for i, p := range f.Params {
 		a := e.Args[i]
+		if i == 0 && e.Kind == "METHOD" {
+			args = append(args, g.receiver(e, p, objType, obj))
+			continue
+		}
 		if strings.HasSuffix(p.Type, "[]") {
 			if a.Kind != "IDENT" {
 				fail(e.Line, "%s erwartet ein Array", p.Name)
@@ -440,6 +503,16 @@ func (g *gen) declareArray(s *Stmt) variable {
 	elem := strings.TrimSuffix(s.Type, "[]")
 	var values []*Expr
 	var size string
+	if v := s.Value; s.Size == nil && v != nil && (v.Kind == "CALL" || v.Kind == "METHOD") {
+		t, r := g.value(v)
+		if t != s.Type {
+			fail(s.Line, "%s ist %s, der Wert ist %s", s.Name, s.Type, t)
+		}
+		p := g.op("extractvalue { ptr, i32 } %s, 0", r)
+		n := g.op("extractvalue { ptr, i32 } %s, 1", r)
+		g.own("call void @tachys_free(ptr %s)", p)
+		return variable{typ: s.Type, ptr: p, size: n, constant: s.Const}
+	}
 	switch {
 	case s.Size != nil && s.Value == nil:
 		t, v := g.value(s.Size)
@@ -455,8 +528,8 @@ func (g *gen) declareArray(s *Stmt) variable {
 	}
 	wide := g.op("sext i32 %s to i64", size)
 	size64 := fmt.Sprintf("ptrtoint (ptr getelementptr (%s, ptr null, i32 1) to i64)", llType[elem])
-	p := g.op("call ptr @calloc(i64 %s, i64 %s)", wide, size64)
-	if (g.structs[elem] != nil || elem == "string") && values == nil {
+	p := g.op("call ptr @%s(i64 %s, i64 %s)", allocator(llType[elem]), wide, size64)
+	if (g.structs[elem] != nil || elem == "string" || g.first[elem] != 0) && values == nil {
 		g.fill(p, size, elem)
 	}
 	for i, e := range values {
@@ -467,7 +540,7 @@ func (g *gen) declareArray(s *Stmt) variable {
 		at := g.op("getelementptr inbounds %s, ptr %s, i64 %d", llType[elem], p, i)
 		g.emit("store %s %s, ptr %s", llType[t], v, at)
 	}
-	g.own("call void @free(ptr %s)", p)
+	g.own("call void @tachys_free(ptr %s)", p)
 	return variable{typ: s.Type, ptr: p, size: size, constant: s.Const}
 }
 
@@ -528,8 +601,19 @@ func (g *gen) block(list []*Stmt) {
 func (g *gen) stmt(s *Stmt) {
 	switch s.Kind {
 	case "CALL":
-		g.call(s.Value)
+		if t, _ := g.call(s.Value); strings.HasSuffix(t, "[]") {
+			fail(s.Line, "das Array aus %s muss in einer Variable landen", s.Value.Text)
+		}
 	case "RETURN":
+		if strings.HasSuffix(g.current.Ret, "[]") {
+			g.returnArray(s)
+			return
+		}
+		if s.Value != nil && s.Value.Kind == "UNARY" && s.Value.Text == "&" {
+			if name := root(s.Value.Args[0]); name != "" && g.global[name].ptr == "" {
+				fail(s.Line, "&%s ist nach dem return ungültig, nimm new", name)
+			}
+		}
 		var t, v = "void", ""
 		if s.Value != nil {
 			t, v = g.typed(s.Value, g.current.Ret)
@@ -571,6 +655,17 @@ func (g *gen) stmt(s *Stmt) {
 		if _, ok := scope[s.Name]; ok {
 			fail(s.Line, "%s ist schon deklariert", s.Name)
 		}
+		if s.Type == "builder" || s.Type == "reader" {
+			if s.Value == nil {
+				fail(s.Line, "%s braucht strings.NewBuilder() oder strings.NewReader(s)", s.Name)
+			}
+			t, v := g.value(s.Value)
+			if t != s.Type {
+				fail(s.Line, "%s ist %s, der Wert ist %s", s.Name, s.Type, t)
+			}
+			scope[s.Name] = variable{typ: t, ptr: v, constant: s.Const}
+			return
+		}
 		if s.Type == "file" {
 			v := s.Value
 			if v == nil || v.Kind != "CALL" || v.Text != "io.Open" {
@@ -586,7 +681,11 @@ func (g *gen) stmt(s *Stmt) {
 			return
 		}
 		if strings.HasSuffix(s.Type, "[]") {
-			scope[s.Name] = g.declareArray(s)
+			v := g.declareArray(s)
+			if g.growing[s.Name] {
+				v = g.growable(v)
+			}
+			scope[s.Name] = v
 			return
 		}
 		var t, v string
@@ -606,22 +705,38 @@ func (g *gen) stmt(s *Stmt) {
 		if dst.constant {
 			fail(s.Line, "%s ist const", s.Name)
 		}
-		if dst.typ == "file" {
-			fail(s.Line, "eine Datei kann man nicht neu zuweisen")
+		if isHandle(dst.typ) {
+			fail(s.Line, "%s kann man nicht neu zuweisen", dst.typ)
 		}
 		if dst.typ == "map" {
+			if s.Path != nil || s.Deref {
+				fail(s.Line, "so kann man eine map nicht ändern")
+			}
 			g.mapAssign(s, dst)
 			return
 		}
 		if s.Index != nil {
-			dst.typ, dst.ptr = g.element(s.Name, s.Index, s.Line)
+			if dst.size != "" {
+				dst.typ, dst.ptr = g.element(s.Name, s.Index, s.Line)
+			} else {
+				dst.typ, dst.ptr = g.at(dst.typ, dst.ptr, s.Index, s.Line)
+			}
 		} else if dst.size != "" {
 			fail(s.Line, "ein Array kann man nicht neu zuweisen")
 		}
-		for _, name := range s.Fields {
-			i, ft := g.field(dst.typ, name, s.Line)
-			dst.ptr = g.op("getelementptr inbounds %s, ptr %s, i32 0, i32 %d", llType[dst.typ], dst.ptr, i)
-			dst.typ = ft
+		for _, step := range s.Path {
+			if step.Index != nil {
+				dst.typ, dst.ptr = g.at(dst.typ, dst.ptr, step.Index, s.Line)
+			} else {
+				dst.typ, dst.ptr = g.member(dst.typ, dst.ptr, step.Field, s.Line)
+			}
+		}
+		if s.Deref {
+			if !isPointer(dst.typ) {
+				fail(s.Line, "* geht nur mit einem Zeiger")
+			}
+			dst.ptr = g.op("load ptr, ptr %s", dst.ptr)
+			dst.typ = strings.TrimSuffix(dst.typ, "*")
 		}
 		var t, v string
 		switch s.Op {
@@ -736,6 +851,7 @@ func returns(list []*Stmt) bool {
 }
 
 func (g *gen) function(f *Func) string {
+	g.findGrowing(f)
 	g.allocas.Reset()
 	g.code.Reset()
 	g.current = f
@@ -749,7 +865,11 @@ func (g *gen) function(f *Func) string {
 		reg := g.name("%a")
 		if strings.HasSuffix(p.Type, "[]") {
 			size := g.name("%len")
-			params = append(params, "ptr noalias "+reg, "i32 "+size)
+			attr := "ptr noalias "
+			if g.structs[strings.TrimSuffix(p.Type, "[]")] != nil {
+				attr = "ptr " // Zeiger dürfen in struct-Arrays zeigen
+			}
+			params = append(params, attr+reg, "i32 "+size)
 			scope[p.Name] = variable{typ: p.Type, ptr: reg, size: size, constant: p.Const}
 			continue
 		}
@@ -799,11 +919,12 @@ func Generate(prog *Program) (ir string, err error) {
 	if m, ok := g.funcs["main"]; !ok || m.Ret != "void" || len(m.Params) != 0 {
 		return "", fmt.Errorf("void main() fehlt")
 	}
+	g.registerAll(funcs)
 	g.declareGlobals(prog.Globals)
 	g.changesGlobals = g.writers(funcs)
 	var out strings.Builder
 	for _, f := range funcs {
 		out.WriteString(g.function(f))
 	}
-	return types + g.globals.String() + "\ndeclare void @fmt_long(i64)\ndeclare void @fmtf_long(ptr, i64)\ndeclare void @fmt_char(i32)\ndeclare ptr @str_from(ptr, i32)\ndeclare void @map_delete(ptr, ptr)\ndeclare void @tachys_lock()\ndeclare void @tachys_unlock()\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare ptr @map_new()\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare i32 @map_get(ptr, ptr)\ndeclare void @map_set(ptr, ptr, i32)\ndeclare ptr @calloc(i64, i64)\ndeclare void @free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + libDeclarations() + out.String() + g.extra.String(), nil
+	return types + g.globals.String() + "\ndeclare void @fmt_long(i64)\ndeclare void @fmtf_long(ptr, i64)\ndeclare void @fmt_char(i32)\ndeclare ptr @str_from(ptr, i32)\ndeclare void @map_delete(ptr, ptr)\ndeclare ptr @tachys_calloc_atomic(i64, i64)\ndeclare ptr @memmove(ptr, ptr, i64)\ndeclare ptr @tachys_append(ptr, ptr, ptr, i64)\ndeclare void @tachys_free_slot(ptr)\ndeclare ptr @tachys_realloc(ptr, i64)\ndeclare void @tachys_bounds(i64, i64, i32, ptr) noreturn cold\ndeclare void @tachys_lock()\ndeclare ptr @memcpy(ptr, ptr, i64)\ndeclare void @tachys_unlock()\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare ptr @map_new()\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare i32 @map_get(ptr, ptr)\ndeclare void @map_set(ptr, ptr, i32)\ndeclare ptr @tachys_calloc(i64, i64)\ndeclare void @tachys_free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + libDeclarations() + out.String() + g.extra.String(), nil
 }

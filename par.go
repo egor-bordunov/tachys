@@ -29,6 +29,9 @@ func walk(list []*Stmt, stmt func(*Stmt), expr func(*Expr)) {
 		for _, a := range s.Args {
 			e(a)
 		}
+		for _, step := range s.Path {
+			e(step.Index)
+		}
 		walk([]*Stmt{s.Init, s.Post}, stmt, expr)
 		walk(s.Body, stmt, expr)
 		walk(s.Else, stmt, expr)
@@ -71,13 +74,16 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 		case "RETURN":
 			fail(t.Line, "return geht nicht in par for")
 		case "DECL":
+			if g.hasPointer(t.Type) {
+				fail(t.Line, "Zeiger gehen in par for nicht")
+			}
 			_, global := g.global[t.Name]
 			if _, ok := outer(t.Name); ok && !global || t.Name == i {
 				fail(t.Line, "%s gibt es schon außerhalb der Schleife", t.Name)
 			}
 		case "ASSIGN":
 			if s.Reduce != "" && t.Name == s.Reduce {
-				if t.Op != "+=" && t.Op != "++" || t.Index != nil || t.Fields != nil {
+				if t.Op != "+=" && t.Op != "++" || t.Index != nil || t.Path != nil || t.Deref {
 					fail(t.Line, "%s darf in par for nur mit += oder ++ wachsen", t.Name)
 				}
 				return
@@ -97,6 +103,17 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 		if s.Reduce != "" && e.Text == s.Reduce && (e.Kind == "IDENT" || e.Kind == "INDEX") {
 			fail(e.Line, "%s ist in der Schleife noch nicht fertig summiert", e.Text)
 		}
+		if e.Kind == "CALL" && (strings.HasPrefix(e.Text, "strings.") || (e.Text == "copy" || e.Text == "fill" || e.Text == "append") && g.funcs[e.Text] == nil) {
+			for k, a := range e.Args {
+				v, ok := outer(a.Text)
+				if a.Kind == "IDENT" && ok && (v.typ == "builder" || v.typ == "reader" || k == 0 && !strings.HasPrefix(e.Text, "strings.")) {
+					fail(e.Line, "%s darf in par for nicht verändert werden", a.Text)
+				}
+				if a.Kind == "IDENT" && g.changesGlobals[a.Text] {
+					fail(e.Line, "%s ändert globale Variablen und geht nicht in par for", a.Text)
+				}
+			}
+		}
 		if e.Kind == "CALL" && g.changesGlobals[e.Text] {
 			fail(e.Line, "%s ändert globale Variablen und geht nicht in par for", e.Text)
 		}
@@ -105,7 +122,25 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 				fail(e.Line, "delete geht in par for nicht")
 			}
 		}
+		if e.Kind == "NEW" || e.Kind == "CALL" && e.Text == "free" {
+			fail(e.Line, "new und free gehen in par for nicht")
+		}
+		if e.Kind == "UNARY" && e.Text == "&" {
+			fail(e.Line, "Zeiger gehen in par for nicht")
+		}
+		if e.Kind == "METHOD" {
+			for name, f := range g.funcs {
+				if strings.HasSuffix(name, "."+e.Text) && (isPointer(f.Params[0].Type) || g.changesGlobals[name]) {
+					if _, ok := outer(root(e.Args[0])); ok {
+						fail(e.Line, "%s kann sein Objekt ändern und geht in par for nur mit eigenen Variablen", e.Text)
+					}
+				}
+			}
+		}
 		if e.Kind == "IDENT" || e.Kind == "INDEX" {
+			if v, ok := outer(e.Text); ok && g.hasPointer(strings.TrimSuffix(v.typ, "[]")) {
+				fail(e.Line, "%s enthält Zeiger und geht in par for nicht", e.Text)
+			}
 			use(e.Text)
 		}
 	})
@@ -114,7 +149,7 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 		if e.Kind == "INDEX" && written[e.Text] && (e.Args[0].Kind != "IDENT" || e.Args[0].Text != i) {
 			fail(e.Line, "%s wird verändert, lies nur %s[%s]", e.Text, e.Text, i)
 		}
-		if e.Kind != "CALL" || e.Text == "len" {
+		if e.Kind != "CALL" && e.Kind != "METHOD" || e.Text == "len" {
 			return
 		}
 		for k, a := range e.Args {
@@ -128,6 +163,13 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 				continue
 			}
 			f := g.funcs[e.Text]
+			if e.Kind == "METHOD" {
+				for name, m := range g.funcs {
+					if strings.HasSuffix(name, "."+e.Text) {
+						f = m
+					}
+				}
+			}
 			if written[a.Text] || f == nil || k >= len(f.Params) || !f.Params[k].Const {
 				fail(e.Line, "%s darf in par for nicht an %s übergeben werden", a.Text, e.Text)
 			}
@@ -250,4 +292,22 @@ func (g *gen) parFor(s *Stmt) {
 	g.allocas.WriteString(allocas)
 	g.code.WriteString(code)
 	g.scopes, g.owned = scopes, owned
+}
+
+// hasPointer: enthält der Typ irgendwo einen Zeiger?
+func (g *gen) hasPointer(t string) bool {
+	if isPointer(t) {
+		return true
+	}
+	if elem, _, ok := fixed(t); ok {
+		return g.hasPointer(elem)
+	}
+	if s := g.structs[t]; s != nil {
+		for _, f := range s.Fields {
+			if g.hasPointer(f.Type) {
+				return true
+			}
+		}
+	}
+	return false
 }

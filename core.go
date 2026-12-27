@@ -187,7 +187,7 @@ func (g *gen) declareGlobals(list []*Stmt) {
 	g.global = map[string]variable{}
 	g.scopes = []map[string]variable{g.global}
 	for _, s := range list {
-		if s.Kind != "DECL" || s.Size != nil || isRef(s.Type) || strings.HasSuffix(s.Type, "[]") || g.structs[s.Type] != nil {
+		if s.Kind != "DECL" || s.Size != nil || isRef(s.Type) || isPointer(s.Type) || strings.HasSuffix(s.Type, "]") || strings.HasSuffix(s.Type, "[]") || g.structs[s.Type] != nil {
 			fail(s.Line, "global gehen nur einfache Werte wie int, float, string oder enum")
 		}
 		if _, ok := g.global[s.Name]; ok {
@@ -241,6 +241,18 @@ func (g *gen) writers(funcs []*Func) map[string]bool {
 					writes = true
 				}
 			}, func(e *Expr) {
+				if e.Kind == "UNARY" && e.Text == "&" {
+					if name := root(e.Args[0]); !local[name] && g.global[name].ptr != "" {
+						writes = true
+					}
+				}
+				if e.Kind == "METHOD" {
+					for name := range out {
+						if strings.HasSuffix(name, "."+e.Text) {
+							writes = true
+						}
+					}
+				}
 				if e.Kind == "CALL" && out[e.Text] {
 					writes = true
 				}

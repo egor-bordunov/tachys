@@ -1,0 +1,5 @@
+// ist int, der Wert ist string
+package main
+void main() {
+    int x = "a"
+}

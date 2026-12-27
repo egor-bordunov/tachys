@@ -1,0 +1,37 @@
+package main
+
+import "fmt"
+import "strings"
+
+struct Eintrag {
+    string name
+}
+
+string lang(int i) {
+    return strings.Repeat("x", 100) + fmt.Sprint(i)
+}
+
+void main() {
+    Eintrag[100] merk
+    map[string]int m = {}
+    string fest = lang(7)
+    for (int i = 0; i < 3000000; i++) {
+        string s = strings.ToUpper(lang(i))
+        if (i % 30000 == 0) {
+            merk[i / 30000].name = s
+            m[fmt.Sprint("k", i)] = i
+        }
+    }
+    int ok = 0
+    for (int i = 0; i < 100; i++) {
+        if (merk[i].name == strings.ToUpper(lang(i * 30000)) && m[fmt.Sprint("k", i * 30000)] == i * 30000) {
+            ok++
+        }
+    }
+    int summe = 0
+    par for (int i = 0; i < 400000; i++) reduce(+: summe) {
+        string s = lang(i)
+        summe += len(s) - len(s) + 1
+    }
+    fmt.Println(ok, summe, fest == lang(7))
+}

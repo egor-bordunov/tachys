@@ -1,0 +1,45 @@
+package main
+
+import "fmt"
+
+struct Punkt {
+    int x
+    string name
+}
+
+int[] gerade(int bis) {
+    int[] a = {}
+    for (int i = 0; i < bis; i += 2) {
+        a = append(a, i)
+    }
+    return a
+}
+
+void main() {
+    int[] a = {1, 2}
+    append(a, 3)
+    a = append(a, a[0])
+    fmt.Println(len(a), a[2], a[3])
+
+    string[] namen = {}
+    Punkt[] punkte = {}
+    for (int i = 0; i < 1000; i++) {
+        append(namen, fmt.Sprint("n", i))
+        append(punkte, {i, namen[i]})
+    }
+    fmt.Println(len(namen), namen[999], punkte[500].x, punkte[500].name)
+
+    int[] g = gerade(10)
+    fmt.Println(len(g), g[4])
+
+    int* p = malloc(int, 4)
+    for (int i = 0; i < 4; i++) {
+        p[i] = i * i
+    }
+    p = realloc(p, 100)
+    p[99] = 7
+    p[3] += 1
+    fmt.Println(p[3], p[99], sizeof(int), sizeof(Punkt), sizeof(int:16))
+    free(p)
+
+}

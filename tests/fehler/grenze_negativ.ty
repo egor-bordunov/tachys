@@ -1,0 +1,10 @@
+// Index -1
+package main
+struct S {
+    int[2] w
+}
+void main() {
+    S s
+    int i = -1
+    s.w[i] = 0
+}

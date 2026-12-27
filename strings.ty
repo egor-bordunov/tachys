@@ -1,0 +1,16 @@
+package main
+
+import "fmt"
+import "strings"
+
+void main() {
+    string zeile = "  name=Tachys; art=Sprache  "
+    string[] teile = strings.Split(strings.TrimSpace(zeile), "; ")
+    for (int i = 0; i < len(teile); i++) {
+        fmt.Println("{string} -> {string}", strings.Before(teile[i], "="), strings.After(teile[i], "="))
+    }
+    fmt.Println(strings.Join(teile, " | "))
+    fmt.Println(strings.ToUpper("tachys"), strings.Sub("Tachys", 0, 4), strings.Index("Tachys", "chy"))
+    fmt.Println(strings.Count("banane", "an"), strings.IndexByte("banane", 'n'), strings.ContainsByte("abc", 'z'))
+    fmt.Println(strings.EqualFold("Go", "gO"), strings.Span("123abc", "0123456789"), strings.CompareN("abcd", "abzz", 2))
+}

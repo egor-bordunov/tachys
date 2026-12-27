@@ -2,7 +2,7 @@ import shutil, subprocess, time
 
 CFLAGS = ["-O3", "-march=native"]
 SAXPY = [
-    ("Tachys", "go", [["go", "run", ".", "bench.ty"]], "./bench"),
+    ("Tachys", "go", [["go", "run", ".", "-fast", "bench.ty"]], "./bench"),
     ("C", "clang", [["clang", *CFLAGS, "c/bench.c", "-o", "out/c"]], "out/c"),
     ("C++", "clang++", [["clang++", *CFLAGS, "cpp/bench.cpp", "-o", "out/cpp"]], "out/cpp"),
     ("Go", "go", [["go", "build", "-o", "out/go", "./golang"]], "out/go"),
@@ -11,7 +11,7 @@ SAXPY = [
     ("ASM", "clang", [["clang", *CFLAGS, "asm/main.c", "asm/saxpy.S", "-o", "out/asm"]], "out/asm"),
 ]
 HEAVY = [
-    ("Tachys par for", "go", [["go", "run", ".", "heavy.ty"]], "./heavy"),
+    ("Tachys par for", "go", [["go", "run", ".", "-fast", "heavy.ty"]], "./heavy"),
     ("C ein Kern", "clang", [["clang", *CFLAGS, "c/heavy.c", "rt/par.c", "-pthread", "-o", "out/heavy_c"]], "out/heavy_c"),
     ("C Threads", "clang", [["clang", *CFLAGS, "-DTHREADS", "c/heavy.c", "rt/par.c", "-pthread", "-o", "out/heavy_t"]], "out/heavy_t"),
 ]

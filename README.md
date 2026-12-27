@@ -17,6 +17,15 @@ go run . hallo.ty
 
 Neue Nutzer beginnen mit dem [Guide](GUIDE.md).
 
+## Compiler benutzen
+
+```sh
+go run . programm.ty                 # ein Programm
+go run . main.ty helfer.ty           # mehrere Dateien, alle mit package main
+go run . -fast programm.ty           # ohne Grenzprüfung
+python3 tests/run.py                 # alle Tests
+```
+
 ## Sprachreferenz
 
 ### Programmaufbau
@@ -117,9 +126,9 @@ fmt.Println(s.name, s.punkte, s.rang)   // Anna 15 PROFI
 ```
 
 - Ein struct wird wie in C **kopiert**: beim Zuweisen, Übergeben und Zurückgeben.
-- Felder können `int`, `float`, `bool`, `string`, enum oder struct sein, noch keine Arrays oder Maps.
+- Felder können `int`, `float`, `bool`, `string`, enum oder struct sein und Arrays fester Größe, noch keine Maps.
 - Arrays davon gehen: `Spieler[10] team`, dann `team[0].name = "Ben"`.
-- enum-Werte schreibt man ohne Präfix. Ausgegeben wird ihr Name, `int(PROFI)` liefert die Nummer (ab 0). Eigene Nummern (`A = 5`) gehen noch nicht.
+- enum-Werte schreibt man ohne Präfix. Ausgegeben wird ihr Name, `int(PROFI)` liefert die Nummer.
 - `typedef` gibt `int`, `float`, `bool`, `string`, struct oder enum einen neuen Namen. `typedef struct { ... } Name` geht auch.
 
 ### switch
@@ -161,6 +170,134 @@ par for (int i = 0; i < 100000; i++) reduce(+: summe) {
 
 `reduce` geht mit `+` für `int` und `float`. Bei `float` können die letzten Stellen je nach Lauf abweichen.
 
+### Zeiger
+
+```
+int x = 1
+int* p = &x
+*p = 5
+
+Node* n = new(Node)   // auf dem Heap, alles auf 0
+n.wert = 3            // Felder ohne ->, der Punkt reicht
+free(n)
+```
+
+Wie in C bist du für `free` selbst verantwortlich. `null`-Zeiger oder schon
+freigegebenen Speicher zu benutzen, führt zu Abstürzen oder falschen Werten.
+In Arrays aus einfachen Werten (`int[]`, `float[]` ...) darf kein Zeiger zeigen,
+damit der Compiler sie weiter schnell machen kann. In `par for` gibt es keine Zeiger.
+
+### Methoden
+
+```
+void (Spieler* s) triff(int p) {   // Zeiger: ändert das Objekt
+    s.punkte += p
+}
+
+int (Spieler s) doppelt() {        // ohne Stern: arbeitet auf einer Kopie
+    return s.punkte * 2
+}
+
+anna.triff(10)
+```
+
+### Arrays in structs und als Rückgabewert
+
+Im struct hat ein Array eine feste Größe (`int[3] treffer`) und wird mit dem
+struct kopiert. Es kann nicht als `int[]` an Funktionen übergeben werden.
+
+```
+int[] quadrate(int n) {
+    int[n] a
+    return a
+}
+
+int[] q = quadrate(6)   // wird am Ende des Blocks freigegeben
+```
+
+Das Ergebnis muss direkt in einer neuen Variable landen. Wird ein Parameter
+zurückgegeben, entsteht eine Kopie.
+
+### Enum-Nummern
+
+`enum Code { OK = 200, NICHT_DA = 404, DANACH }` (`DANACH` ist 405). Ein enum ohne
+Startwert beginnt mit dem ersten Eintrag.
+
+### strings
+
+`import "strings"`, nach dem Vorbild von Go und `string.h`.
+
+| Zweck | Funktionen |
+|---|---|
+| Suchen | `Contains`, `ContainsAny`, `ContainsByte`, `Index`, `IndexByte`, `IndexAny`, `LastIndex`, `LastIndexByte`, `LastIndexAny`, `Count`, `Span`, `CSpan` |
+| Vergleichen | `Compare`, `CompareN`, `EqualFold`, `HasPrefix`, `HasSuffix` |
+| Ausschneiden | `Sub(s, von, bis)`, `Before(s, sep)`, `After(s, sep)`, `Trim`, `TrimLeft`, `TrimRight`, `TrimSpace`, `TrimPrefix`, `TrimSuffix` |
+| Ändern | `ToUpper`, `ToLower`, `Repeat`, `Replace(s, alt, neu, n)`, `ReplaceAll` |
+| Teilen und verbinden | `Split`, `SplitN`, `SplitAfter`, `SplitAfterN`, `Fields`, `Join` |
+
+```
+string[] teile = strings.Split("a,b,c", ",")
+fmt.Println(strings.Join(teile, " | "))   // a | b | c
+```
+
+Positionen zählen Bytes, wie in Go. `ToUpper` und `ToLower` können auch Umlaute.
+Ein `string[]` aus `Split` oder `Fields` muss direkt in einer neuen Variable landen.
+
+**Builder und Reader** sind eigene Typen:
+
+```
+builder b = strings.NewBuilder()
+strings.Write(b, "Hallo")
+strings.WriteByte(b, '!')
+fmt.Println(strings.Text(b), strings.BuilderLen(b))   // Hallo! 6
+
+reader r = strings.NewReader("abc")
+fmt.Println(strings.ReadByte(r))   // 97, am Ende -1
+```
+
+Dazu gibt es `Reset`, `UnreadByte`, `ReadRune`, `Seek` und `ReaderLen`.
+`ReplacePairs(s, paare)` ersetzt wie Gos `Replacer`: `paare` ist `{alt, neu, alt, neu}`.
+
+**Mit eigener Funktion:** `IndexFunc`, `LastIndexFunc`, `ContainsFunc`, `TrimFunc`,
+`TrimLeftFunc`, `TrimRightFunc` und `FieldsFunc` erwarten `bool f(char c)`,
+`Map(f, s)` erwartet `char f(char c)` (0 entfernt das Zeichen). Sie arbeiten auf Bytes.
+
+### copy und fill
+
+`copy(ziel, quelle)` kopiert zwischen Arrays und liefert die Anzahl (wie `memmove`),
+`fill(array, wert)` setzt alle Elemente (wie `memset`).
+
+### Speicher
+
+Unbenutzte Strings räumt der Boehm-Collector weg. Installation:
+`brew install bdw-gc` (macOS) oder `apt install libgc-dev` (Linux).
+Ohne ihn läuft alles, aber Strings bleiben bis zum Programmende im Speicher.
+Arrays werden weiter am Blockende freigegeben, `new` braucht `free`.
+
+### Wachsende Arrays
+
+```
+int[] a = {}
+append(a, 1)          // oder wie in Go: a = append(a, 1)
+```
+
+`append` geht nur bei Arrays, die in derselben Funktion angelegt wurden, nicht bei Parametern.
+
+### Grenzprüfung
+
+Ein falscher Index beendet das Programm mit Datei, Zeile, Index und Länge. Geprüft
+werden Arrays, auch die in structs. Zeiger (`p[i]`) und Strings (`s[i]`) nicht.
+
+### malloc, realloc, sizeof
+
+```
+int* p = malloc(int, 4)   // 4 Werte, auf 0
+p[2] = 7
+p = realloc(p, 100)       // neue Plätze haben keinen festen Wert
+free(p)
+int n = sizeof(int)       // 4
+```
+
 ### par for
 
 Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal).
@@ -173,15 +310,15 @@ Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal
 
 ## Was man wissen sollte
 
-- Array-Grenzen werden **nicht** geprüft.
+- Die Grenzen bei `p[i]` und `s[i]` werden nicht geprüft.
 - Überlauf von `int` und Division durch 0 sind undefiniert.
-- Neu erzeugte Strings (`+`, `Sprint`, `ReadLine`) werden noch nicht freigegeben.
+- Ohne `bdw-gc` werden neu erzeugte Strings (`+`, `Sprint`, `ReadLine`) nicht freigegeben.
 
 ## Noch nicht vorhanden
 
-Eigene Packages und mehrere Dateien, Zeiger, Methoden, andere Map-Typen als
-`map[string]int`, Arrays oder Maps in structs, Arrays als Rückgabewert,
-eigene Enum-Nummern und das Freigeben neu erzeugter Strings.
+Eigene Packages, andere Map-Typen als `map[string]int`,
+Maps in structs, Funktionen als Werte, mehrere Rückgabewerte, Generics,
+mehrdimensionale Arrays und `defer`.
 
 ## Benchmarks
 

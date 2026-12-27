@@ -1,6 +1,7 @@
 // map[string]int als Hashtabelle mit offener Adressierung.
 #include <stdlib.h>
 #include <string.h>
+#include "mem.h"
 
 typedef struct { const char *key; int value; } entry;
 typedef struct { entry *e; size_t cap, len; } map;
@@ -18,15 +19,15 @@ static entry *find(entry *e, size_t cap, const char *key) {
 }
 
 map *map_new(void) {
-    map *m = calloc(1, sizeof *m);
+    map *m = ALLOC(sizeof *m);
     if (!m) abort();
     m->cap = 8;
-    m->e = calloc(m->cap, sizeof *m->e);
+    m->e = ALLOC(m->cap * sizeof *m->e);
     if (!m->e) abort();
     return m;
 }
 
-void map_free(map *m) { free(m->e); free(m); }
+void map_free(map *m) { RAW_FREE(m->e); RAW_FREE(m); }
 int map_len(const map *m) { return (int)m->len; }
 int map_has(const map *m, const char *key) { return find(m->e, m->cap, key)->key != 0; }
 
@@ -39,11 +40,11 @@ int map_get(const map *m, const char *key) {
 void map_set(map *m, const char *key, int value) {
     if ((m->len + 1) * 4 > m->cap * 3) {
         size_t cap = m->cap * 2;
-        entry *e = calloc(cap, sizeof *e);
+        entry *e = ALLOC(cap * sizeof *e);
         if (!e) abort();
         for (size_t i = 0; i < m->cap; i++)
             if (m->e[i].key) *find(e, cap, m->e[i].key) = m->e[i];
-        free(m->e);
+        RAW_FREE(m->e);
         m->e = e;
         m->cap = cap;
     }
