@@ -1,0 +1,54 @@
+package main
+
+import "fmt"
+import "math"
+
+typedef float:64 double
+
+const float:64 G = 9.81
+
+float:64 flaeche(float:64 r) {
+    return math.Pi * r * r
+}
+
+void main() {
+    float:32 a = 0.1
+    float:64 b = 0.1
+    float:64 drittel = 1.0 / 3.0
+    double d = -2.5
+    fmt.Println(a, b, drittel, d, G, flaeche(2.0))
+    fmt.Println("{float:.20}", b)
+    fmt.Println(math.Sqrt(2.0), math.Pow(2.0, 10.0), math.Floor(d), math.Abs(d), math.Max(d, 1.0))
+    fmt.Println(float:64(a) > b, float:32(b) == a, int(b * 100.0), float(7) / 2.0)
+
+    uint:8 k = 255
+    uint u = 4000000000
+    uint:16 s = 65535
+    uint:64 gross = 18446744073709551615
+    int:64 m = -9
+    fmt.Println(k, u, s, gross, m)
+    k++
+    fmt.Println(k, u / 3, u % 7, u > 5, u >> 28, int:64(u) + 1, uint:8(300), float:64(u))
+    fmt.Println("{int:x} {int} {float:8.3}|", u, gross / 2, math.E)
+
+    float:64[] werte = {1.5, 2.5}
+    map[string]float:64 preise = {"a": 0.1}
+    preise["a"] += 0.2
+    werte[1]++
+    float:64 summe = 0.0
+    par for (int i = 0; i < 1000000; i++) reduce(+: summe) {
+        summe += 0.001
+    }
+    fmt.Println(werte[0] + werte[1], preise["a"], math.Round(summe))
+
+    math.Seed(7)
+    int ok = 0
+    for (int i = 0; i < 1000; i++) {
+        float:64 x = math.Random()
+        int w = math.RandomInt(6)
+        if (x >= 0.0 && x < 1.0 && w >= 0 && w < 6) {
+            ok++
+        }
+    }
+    fmt.Println(ok)
+}

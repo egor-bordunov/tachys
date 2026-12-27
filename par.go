@@ -114,6 +114,18 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 				}
 			}
 		}
+		if e.Kind == "CALL" {
+			if v, ok := outer(e.Text); ok && isFunc(v.typ) {
+				fail(e.Line, "Funktionen aus Variablen gehen nicht in par for")
+			}
+			if f := g.funcs[e.Text]; f != nil {
+				for _, p := range f.Params {
+					if isFunc(p.Type) {
+						fail(e.Line, "%s bekommt eine Funktion und geht nicht in par for", e.Text)
+					}
+				}
+			}
+		}
 		if e.Kind == "CALL" && g.changesGlobals[e.Text] {
 			fail(e.Line, "%s ändert globale Variablen und geht nicht in par for", e.Text)
 		}
@@ -204,7 +216,7 @@ func (g *gen) parFor(s *Stmt) {
 	var sum variable
 	if s.Reduce != "" {
 		sum = g.lookup(s.Reduce, s.Line)
-		if sum.constant || sum.size != "" || !isInt(sum.typ) && sum.typ != "float" {
+		if sum.constant || sum.size != "" || !isInt(sum.typ) && !isFloat(sum.typ) {
 			fail(s.Line, "reduce braucht eine veränderbare int- oder float-Variable")
 		}
 		types, values = append(types, "ptr"), append(values, sum.ptr)

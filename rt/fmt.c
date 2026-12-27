@@ -83,3 +83,7 @@ char *str_from(const char *p, int n) {
     s[n] = 0;
     return s;
 }
+
+void fmt_ulong(unsigned long long v) { char t[32]; append(t, snprintf(t, sizeof t, "%llu", v)); }
+// float:64 mit 15 Stellen, ohne Nullen am Ende
+void fmt_double(double v) { char t[40]; append(t, snprintf(t, sizeof t, "%.15g", v)); }

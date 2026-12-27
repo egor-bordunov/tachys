@@ -1,0 +1,8 @@
+// links stehen 3 Namen
+package main
+(int, int) f() {
+    return 1, 2
+}
+void main() {
+    int a, int b, int c = f()
+}

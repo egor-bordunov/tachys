@@ -1,0 +1,8 @@
+package main
+
+import "fmt"
+import "mathe"
+
+void main() {
+    fmt.Println(mathe.Quadrat(7))
+}

@@ -37,43 +37,6 @@ func gcFlags(dir string) []string {
 	return nil
 }
 
-// lexAll liest alle Dateien und fügt sie zu einem Programm zusammen.
-func lexAll(files []string) ([]Token, error) {
-	head := []Token{{"KEYWORD", "package", 1}, {"IDENT", "main", 1}, {"END", "", 1}}
-	var body []Token
-	for n, file := range files {
-		src, err := os.ReadFile(file)
-		if err != nil {
-			return nil, err
-		}
-		toks, err := Lex(string(src))
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-		for i := range toks {
-			toks[i].Line += n * fileStep
-		}
-		i := 0
-		skip := func() {
-			for toks[i].Kind == "END" {
-				i++
-			}
-		}
-		skip()
-		if toks[i].Text != "package" || toks[i+1].Text != "main" {
-			return nil, fmt.Errorf("%s: die Datei muss mit package main beginnen", file)
-		}
-		i += 2
-		for skip(); toks[i].Text == "import"; skip() {
-			head = append(head, toks[i], toks[i+1], Token{"END", "", toks[i].Line})
-			i += 2
-		}
-		body = append(body, toks[i:len(toks)-1]...)
-		body = append(body, Token{"END", "", toks[len(toks)-1].Line})
-	}
-	return append(append(head, body...), Token{"EOF", "", len(files) * fileStep}), nil
-}
-
 var errorLine = regexp.MustCompile(`Zeile (\d+)`)
 
 // explain ergänzt eine Meldung um Dateiname und die betroffene Codezeile.
@@ -102,8 +65,8 @@ func explain(err error, files []string) string {
 
 func build(files []string) error {
 	file := files[0]
-	fileNames = files
-	toks, err := lexAll(files)
+	toks, names, err := lexAll(files)
+	fileNames = names
 	if err != nil {
 		return err
 	}
@@ -127,8 +90,8 @@ func build(files []string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	args := []string{"-O3", "-march=native", "-Wno-override-module", out + ".ll", "-pthread", "-o", out}
-	for _, name := range []string{"par.c", "fmt.c", "map.c", "io.c", "strings.c", "mem.c", "mem.h", "case.h"} {
+	args := []string{"-O3", "-march=native", "-Wno-override-module", out + ".ll", "-pthread", "-lm", "-o", out}
+	for _, name := range []string{"par.c", "fmt.c", "map.c", "io.c", "strings.c", "mem.c", "mem.h", "case.h", "math.c"} {
 		code, err := runtime.ReadFile("rt/" + name)
 		if err != nil {
 			return err
@@ -161,7 +124,7 @@ func main() {
 		os.Exit(1)
 	}
 	if err := build(files); err != nil {
-		fmt.Println("Fehler:", explain(err, files))
+		fmt.Println("Fehler:", explain(err, fileNames))
 		os.Exit(1)
 	}
 }

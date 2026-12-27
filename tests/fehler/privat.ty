@@ -1,0 +1,6 @@
+// ist privat
+package main
+import "mathe"
+void main() {
+    mathe.mal(1, 2)
+}

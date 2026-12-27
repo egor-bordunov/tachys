@@ -7,16 +7,15 @@ import (
 	"strings"
 )
 
-var intBits = map[string]int{"int": 32, "int:8": 8, "int:16": 16, "int:64": 64}
-
-func isInt(t string) bool { return intBits[t] > 0 }
-
 func isLiteral(e *Expr) bool {
-	return e.Kind == "INT" || e.Kind == "UNARY" && e.Text == "-" && e.Args[0].Kind == "INT"
+	return e.Kind == "INT" || e.Kind == "FLOAT" || e.Kind == "UNARY" && e.Text == "-" && (e.Args[0].Kind == "INT" || e.Args[0].Kind == "FLOAT")
 }
 
 // base liest einen Typnamen, auch int:16.
 func (p *parser) base(t Token) string {
+	if t.Text == "func" {
+		return p.funcType()
+	}
 	if t.Text == "int" && p.peek().Text == ":" {
 		p.next()
 		n := p.next()
@@ -27,6 +26,17 @@ func (p *parser) base(t Token) string {
 			return "int"
 		}
 		fail(n.Line, "es gibt int:8, int:16, int:32 und int:64")
+	}
+	if (t.Text == "uint" || t.Text == "float") && p.peek().Text == ":" {
+		p.next()
+		n := p.next()
+		switch {
+		case n.Text == "32":
+			return t.Text
+		case n.Text == "64" || t.Text == "uint" && (n.Text == "8" || n.Text == "16"):
+			return t.Text + ":" + n.Text
+		}
+		fail(n.Line, "es gibt float:32, float:64 und uint:8, uint:16, uint:32, uint:64")
 	}
 	return p.resolve(t.Text)
 }
@@ -165,22 +175,32 @@ func (g *gen) convert(e *Expr) (string, string) {
 	}
 	a, b := bits(from), bits(to)
 	switch {
-	case to == "float" && from == "char":
-		return to, g.op("uitofp i8 %s to float", v)
-	case to == "float" && isInt(from):
-		return to, g.op("sitofp %s %s to float", llType[from], v)
-	case from == "float" && b > 0:
-		return to, g.op("fptosi float %s to %s", v, llType[to])
+	case isFloat(to) && isFloat(from):
+		op := "fpext"
+		if to == "float" {
+			op = "fptrunc"
+		}
+		return to, g.op("%s %s %s to %s", op, llType[from], v, llType[to])
+	case isFloat(to) && (isInt(from) || from == "char"):
+		op := "sitofp"
+		if isUint(from) || from == "char" {
+			op = "uitofp"
+		}
+		return to, g.op("%s %s %s to %s", op, llType[from], v, llType[to])
+	case isFloat(from) && b > 0:
+		op := "fptosi"
+		if isUint(to) || to == "char" {
+			op = "fptoui"
+		}
+		return to, g.op("%s %s %s to %s", op, llType[from], v, llType[to])
 	case a == 0 || b == 0:
 		fail(e.Line, "%s kann %s nicht umwandeln", to, from)
 	case a == b:
 		return to, v
 	case a > b:
 		return to, g.op("trunc %s %s to %s", llType[from], v, llType[to])
-	case from == "char":
-		return to, g.op("zext i8 %s to %s", v, llType[to])
 	}
-	return to, g.op("sext %s %s to %s", llType[from], v, llType[to])
+	return to, g.extend(from, v, llType[to])
 }
 
 func (g *gen) declareGlobals(list []*Stmt) {
@@ -199,9 +219,12 @@ func (g *gen) declareGlobals(list []*Stmt) {
 			v = g.zero(t)
 		case e.Kind == "UNARY" && e.Text == "-" && (e.Args[0].Kind == "INT" || e.Args[0].Kind == "FLOAT"):
 			t, v = g.typed(e.Args[0], s.Type)
-			if t == "float" {
-				f, _ := strconv.ParseFloat(e.Args[0].Text, 32)
+			if isFloat(t) {
+				f, _ := strconv.ParseFloat(e.Args[0].Text, 64)
 				v = floatConstant(-f)
+				if t == "float:64" {
+					v = doubleConstant(-f)
+				}
 			} else {
 				v = "-" + v
 			}

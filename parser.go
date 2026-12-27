@@ -27,6 +27,7 @@ type Stmt struct {
 	Const      bool
 	Par        bool
 	Cases      []*Case
+	Count      int    // Zahl der erwarteten Rückgabewerte
 	Reduce     string // par for ... reduce(+: name)
 	Body, Else []*Stmt
 	Line       int
@@ -52,15 +53,20 @@ type Func struct {
 }
 
 func isType(s string) bool {
-	return s == "int" || s == "float" || s == "bool" || s == "string" || s == "file" || s == "builder" || s == "reader" || s == "char"
+	return s == "int" || s == "uint" || s == "float" || s == "bool" || s == "string" || s == "file" || s == "func" || s == "builder" || s == "reader" || s == "char"
 }
 
 type parser struct {
-	imports map[string]bool
-	toks    []Token
-	pos     int
-	types   map[string]bool
-	alias   map[string]string
+	imports  map[string]bool
+	toks     []Token
+	pos      int
+	types    map[string]bool
+	alias    map[string]string
+	prog     *Program
+	tuples   map[string]string
+	generics map[string]*generic
+	done     map[string]bool
+	temp     int
 }
 
 func (p *parser) peek() Token { return p.toks[p.pos] }
@@ -95,7 +101,13 @@ func (p *parser) expr(min int) *Expr {
 	t := p.next()
 	var left *Expr
 	switch {
-	case (t.Text == "fmt" || t.Text == "io" || t.Text == "strings") && p.peek().Text == ".":
+	case t.Text == "math" && p.peek().Text == "." && mathConstants[p.toks[p.pos+1].Text] != "":
+		if !p.imports["math"] {
+			fail(t.Line, `import "math" fehlt`)
+		}
+		p.next()
+		left = &Expr{Kind: "FLOAT", Text: mathConstants[p.next().Text], Line: t.Line}
+	case (t.Text == "fmt" || t.Text == "io" || t.Text == "strings" || t.Text == "math") && p.peek().Text == ".":
 		if !p.imports[t.Text] {
 			fail(t.Line, "import %q fehlt", t.Text)
 		}
@@ -103,9 +115,9 @@ func (p *parser) expr(min int) *Expr {
 		name := p.next()
 		p.expect("(")
 		left = &Expr{Kind: "CALL", Text: t.Text + "." + name.Text, Args: p.list(")"), Line: t.Line}
-	case (t.Text == "int" || t.Text == "float" || t.Text == "char" || t.Text == "string") && (p.peek().Text == "(" || p.peek().Text == ":"):
+	case (t.Text == "int" || t.Text == "uint" || t.Text == "float" || t.Text == "char" || t.Text == "string") && (p.peek().Text == "(" || p.peek().Text == ":"):
 		name := t.Text
-		if name == "int" {
+		if name == "int" || name == "uint" || name == "float" {
 			name = p.base(t)
 		}
 		p.expect("(")
@@ -138,6 +150,10 @@ func (p *parser) expr(min int) *Expr {
 		left = &Expr{Kind: "NEW", Text: typ, Line: t.Line}
 	case t.Text == "null":
 		left = &Expr{Kind: "NULL", Text: "null", Line: t.Line}
+	case t.Kind == "IDENT" && p.generics[t.Text] != nil && p.peek().Text == "[":
+		name := p.instantiate(t)
+		p.expect("(")
+		left = &Expr{Kind: "CALL", Text: name, Args: p.list(")"), Line: t.Line}
 	case t.Text == "map":
 		fail(t.Line, "map gibt es nur als map[string]int")
 	case t.Kind == "IDENT" && p.peek().Text == "(":
@@ -218,16 +234,6 @@ func (p *parser) list(end string) []*Expr {
 	return out
 }
 
-// mapType liest den Rest von map[string]int.
-func (p *parser) mapType() string {
-	for _, want := range []string{"[", "string", "]", "int"} {
-		if t := p.next(); t.Text != want {
-			fail(t.Line, "bisher gibt es nur map[string]int")
-		}
-	}
-	return "map"
-}
-
 // typ liest den Rest eines Typs: "*", "[]" oder "[Größe]".
 func (p *parser) typ(base string) (string, *Expr) {
 	for p.peek().Text == "*" {
@@ -243,7 +249,16 @@ func (p *parser) typ(base string) (string, *Expr) {
 		size = p.expr(1)
 	}
 	p.expect("]")
-	if isHandle(base) || base == "map" || isPointer(base) {
+	for p.peek().Text == "[" {
+		p.next()
+		n := p.next()
+		if n.Kind != "INT" || !isFloat(base) && base != "char" && base != "bool" && !isInt(base) && !p.sizedArray(base) {
+			fail(n.Line, "innere Größen sind feste Zahlen, und nur für Zahlen, char und bool")
+		}
+		p.expect("]")
+		base = p.inner(base, n.Text)
+	}
+	if isHandle(base) || isMap(base) || isFunc(base) {
 		fail(p.peek().Line, "davon gibt es keine Arrays")
 	}
 	return base + "[]", size
@@ -292,11 +307,14 @@ func (p *parser) simple() *Stmt {
 			fail(name.Line, "Name erwartet")
 		}
 		s.Name = name.Text
+		if p.peek().Text == "," {
+			return p.unpack(s)
+		}
 		if p.peek().Text == "=" {
 			p.next()
 			s.Value = p.expr(1)
 		}
-	case (t.Text == "fmt" || t.Text == "io" || t.Text == "strings") && p.peek().Text == ".":
+	case (t.Text == "fmt" || t.Text == "io" || t.Text == "strings" || t.Text == "math") && p.peek().Text == ".":
 		p.pos--
 		s.Kind, s.Value = "CALL", p.expr(1)
 	case t.Kind == "IDENT" && p.peek().Text == "(":
@@ -312,7 +330,19 @@ func (p *parser) simple() *Stmt {
 			s.Kind, s.Value = "CALL", target
 			return s
 		}
+		if target.Kind == "CALL" && !s.Deref {
+			s.Kind, s.Value = "CALL", target
+			return s
+		}
+		if target.Kind == "IDENT" && target.Text == "_" && p.peek().Text == "," {
+			s.Name = "_"
+			return p.unpack(s)
+		}
 		lvalue(s, target)
+		if p.peek().Text == "," {
+			s.Op = "="
+			return p.unpack(s)
+		}
 		op := p.next()
 		s.Op = op.Text
 		switch op.Text {
@@ -336,6 +366,13 @@ func (p *parser) stmt() *Stmt {
 	t := p.peek()
 	s := &Stmt{Line: t.Line}
 	switch t.Text {
+	case "defer":
+		p.next()
+		call := p.simple()
+		if call.Kind != "CALL" {
+			fail(t.Line, "nach defer kommt ein Aufruf")
+		}
+		s.Kind, s.Body = "DEFER", []*Stmt{call}
 	case "switch":
 		p.next()
 		p.switchStmt(s)
@@ -347,6 +384,14 @@ func (p *parser) stmt() *Stmt {
 		s.Kind = "RETURN"
 		if k := p.peek(); k.Kind != "END" && k.Text != "}" {
 			s.Value = p.expr(1)
+			if p.peek().Text == "," {
+				list := &Expr{Kind: "LIST", Args: []*Expr{s.Value}, Line: t.Line}
+				for p.peek().Text == "," {
+					p.next()
+					list.Args = append(list.Args, p.expr(1))
+				}
+				s.Value = list
+			}
 		}
 	case "{":
 		s.Kind, s.Body = "BLOCK", p.block()
@@ -381,6 +426,10 @@ func (p *parser) stmt() *Stmt {
 		p.next()
 		s.Kind = "LOOP"
 		p.expect("(")
+		if p.isRange() {
+			p.rangeLoop(s)
+			return s
+		}
 		if p.peek().Text != ";" {
 			s.Init = p.simple()
 		}
@@ -413,10 +462,16 @@ func (p *parser) stmt() *Stmt {
 
 func (p *parser) function() *Func {
 	t := p.next()
-	if t.Text != "void" && (!p.isType(t.Text) || isHandle(t.Text)) {
+	if t.Text != "void" && t.Text != "(" && (!p.isType(t.Text) || isHandle(t.Text) || t.Text == "func") {
 		fail(t.Line, "Funktion erwartet, %q gefunden", t.Text)
 	}
-	ret, size := p.typ(p.base(t))
+	var ret string
+	var size *Expr
+	if t.Text == "(" {
+		ret = p.tuple()
+	} else {
+		ret, size = p.typ(p.base(t))
+	}
 	if size != nil {
 		fail(t.Line, "als Rückgabe schreibt man %s[] ohne Größe", t.Text)
 	}
@@ -437,6 +492,10 @@ func (p *parser) function() *Func {
 	name := p.next()
 	if name.Kind != "IDENT" {
 		fail(name.Line, "Funktionsname erwartet")
+	}
+	if p.generics[name.Text] != nil && p.peek().Text == "[" { // [T] ist schon bekannt
+		for p.next().Text != "]" {
+		}
 	}
 	f := &Func{Ret: ret, Name: name.Text, Line: t.Line}
 	if recv != nil {
@@ -482,21 +541,27 @@ func Parse(toks []Token) (prog *Program, err error) {
 			err = r.(error)
 		}
 	}()
-	p := &parser{toks: toks, imports: map[string]bool{}, types: map[string]bool{}, alias: map[string]string{}}
+	p := &parser{toks: toks, imports: map[string]bool{}, types: map[string]bool{}, alias: map[string]string{}, tuples: map[string]string{}, generics: map[string]*generic{}, done: map[string]bool{}}
 	p.scanTypes()
+	p.scanGenerics()
 	prog = &Program{}
+	p.prog = prog
 	p.expect("package")
 	p.expect("main")
 	p.skipEnds()
 	for p.skipEnds(); p.peek().Text == "import"; p.skipEnds() {
 		p.next()
 		t := p.next()
-		if t.Text != `"fmt"` && t.Text != `"io"` && t.Text != `"strings"` {
-			fail(t.Line, `bisher gibt es nur "fmt", "io" und "strings"`)
+		if t.Text != `"fmt"` && t.Text != `"io"` && t.Text != `"strings"` && t.Text != `"math"` {
+			fail(t.Line, `bisher gibt es nur "fmt", "io", "math" und "strings"`)
 		}
 		p.imports[strings.Trim(t.Text, `"`)] = true
 	}
 	for p.skipEnds(); p.peek().Kind != "EOF"; p.skipEnds() {
+		if end := p.genericAt(p.pos); end > 0 { // erst beim Aufruf übersetzt
+			p.pos = end
+			continue
+		}
 		switch p.peek().Text {
 		case "struct", "enum", "typedef":
 			p.typeDecl(prog)
@@ -509,4 +574,14 @@ func Parse(toks []Token) (prog *Program, err error) {
 		}
 	}
 	return prog, nil
+}
+
+func (p *parser) sizedArray(t string) bool { _, _, ok := fixed(t); return ok }
+
+// inner: bei float[3][4][5] gehört die letzte Größe ganz nach innen.
+func (p *parser) inner(base, n string) string {
+	if i := strings.IndexByte(base, '['); i >= 0 {
+		return base[:i] + "[" + n + "]" + base[i:]
+	}
+	return base + "[" + n + "]"
 }

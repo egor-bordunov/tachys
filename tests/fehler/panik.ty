@@ -1,0 +1,5 @@
+// panic: kaputt
+package main
+void main() {
+    panic("kaputt")
+}

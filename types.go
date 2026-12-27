@@ -282,7 +282,7 @@ func (g *gen) field(typ, name string, line int) (int, string) {
 // zero ist der Startwert eines Typs als LLVM-Konstante.
 func (g *gen) zero(t string) string {
 	switch {
-	case t == "float":
+	case isFloat(t):
 		return "0.0"
 	case t == "bool":
 		return "false"
@@ -309,12 +309,36 @@ func (g *gen) zero(t string) string {
 
 // typed ist wie value, versteht aber {...}, wenn ein struct erwartet wird.
 func (g *gen) typed(e *Expr, want string) (string, string) {
-	if isInt(want) && want != "int" && isLiteral(e) {
+	// 1.0 / 3.0 soll in float:64 auch mit voller Genauigkeit rechnen.
+	if want == "float:64" && e.Kind == "BINARY" && allLiterals(e) {
+		_, a := g.typed(e.Args[0], want)
+		_, b := g.typed(e.Args[1], want)
+		return g.binary(e.Text, want, a, b, e.Line)
+	}
+	if want == "float:64" && isLiteral(e) {
 		text := e.Text
 		if e.Kind == "UNARY" {
 			text = "-" + e.Args[0].Text
 		}
-		if _, err := strconv.ParseInt(text, 10, intBits[want]); err != nil {
+		f, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			fail(e.Line, "%s passt nicht in %s", text, want)
+		}
+		return want, doubleConstant(f)
+	}
+	integer := e.Kind == "INT" || e.Kind == "UNARY" && e.Args[0].Kind == "INT"
+	if isInt(want) && want != "int" && integer {
+		text := e.Text
+		if e.Kind == "UNARY" {
+			text = "-" + e.Args[0].Text
+		}
+		var err error
+		if isUint(want) {
+			_, err = strconv.ParseUint(text, 10, intBits[want])
+		} else {
+			_, err = strconv.ParseInt(text, 10, intBits[want])
+		}
+		if err != nil {
 			fail(e.Line, "%s passt nicht in %s", text, want)
 		}
 		return want, text

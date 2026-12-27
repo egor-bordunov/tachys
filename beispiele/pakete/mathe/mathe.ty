@@ -1,0 +1,9 @@
+package mathe
+
+int Quadrat(int x) {
+    return mal(x, x)
+}
+
+int mal(int a, int b) {
+    return a * b
+}

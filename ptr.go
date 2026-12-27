@@ -51,13 +51,21 @@ func (g *gen) register(t string, line int) {
 	if _, ok := llType[t]; ok {
 		return
 	}
+	if isMap(t) {
+		g.registerMap(t, line)
+		return
+	}
+	if isFunc(t) {
+		g.registerFunc(t, line)
+		return
+	}
 	base := strings.TrimSuffix(strings.TrimSuffix(t, "*"), "[]")
 	elem, n, isFixed := fixed(t)
 	if isFixed {
 		base = elem
 	}
 	g.register(base, line)
-	if base == "map" || base == "file" || base == "void" || strings.HasSuffix(base, "[]") {
+	if base == "file" || base == "void" || strings.HasSuffix(base, "[]") {
 		fail(line, "den Typ %s gibt es nicht", t)
 	}
 	switch {
@@ -79,12 +87,12 @@ func (g *gen) registerAll(funcs []*Func) {
 	for _, f := range funcs {
 		g.register(f.Ret, f.Line)
 		for _, p := range f.Params {
-			if p.Type != "map" && p.Type != "file" {
+			if p.Type != "file" {
 				g.register(p.Type, f.Line)
 			}
 		}
 		walk(f.Body, func(s *Stmt) {
-			if s.Kind == "DECL" && s.Type != "map" && s.Type != "file" {
+			if s.Kind == "DECL" && s.Type != "" && s.Type != "file" {
 				g.register(s.Type, s.Line)
 			}
 		}, func(e *Expr) {
@@ -176,8 +184,8 @@ func (g *gen) at(t, p string, index *Expr, line int) (string, string) {
 		fail(line, "Index muss int sein")
 	}
 	wide := i
-	if it != "int:64" {
-		wide = g.op("sext %s %s to i64", llType[it], i)
+	if intBits[it] != 64 {
+		wide = g.extend(it, i, "i64")
 	}
 	g.check(wide, fmt.Sprint(n), line)
 	return elem, g.op("getelementptr inbounds %s, ptr %s, i32 0, i64 %s", llType[t], p, wide)
@@ -195,8 +203,8 @@ func (g *gen) index(e *Expr) (string, string) {
 		t, p = g.addr(e.Args[0])
 	} else {
 		v := g.lookup(e.Text, e.Line)
-		if v.typ == "map" {
-			return "int", g.op("call i32 @map_get(ptr %s, ptr %s)", v.ptr, g.key(e.Args[0]))
+		if isMap(v.typ) {
+			return g.mapGet(v, g.keyPtr(v, e.Args[0]))
 		}
 		if v.size != "" {
 			return g.load(g.element(e.Text, e.Args[0], e.Line))
@@ -293,9 +301,9 @@ func (g *gen) returnArray(s *Stmt) {
 		size = g.op("extractvalue { ptr, i32 } %s, 1", v)
 	}
 	for i := len(g.owned) - 1; i >= 0; i-- {
-		for _, o := range g.owned[i] {
-			if moved == "" || o != "call void @tachys_free(ptr "+moved+")" {
-				g.emit("%s", o)
+		for k := len(g.owned[i]) - 1; k >= 0; k-- {
+			if o := g.owned[i][k]; moved == "" || o != "call void @tachys_free(ptr "+moved+")" {
+				g.release(o)
 			}
 		}
 	}

@@ -298,6 +298,97 @@ free(p)
 int n = sizeof(int)       // 4
 ```
 
+### Maps mit beliebigen Typen
+
+```
+map[int]string namen = {1: "eins"}
+map[string]Punkt orte = {}
+```
+
+Schlüssel: `string`, Ganzzahlen, `char`, `bool` oder enum. Werte: einfache Typen, structs, Zeiger.
+Fehlt ein Schlüssel, kommt 0, `""` bzw. ein leeres struct. `keys(m)` liefert alle Schlüssel
+als Array (Reihenfolge nicht festgelegt).
+
+### Mehrere Rückgabewerte und Fehler
+
+```
+(int, string) teile(int a, int b) {
+    if (b == 0) {
+        return 0, "Division durch 0"
+    }
+    return a / b, ""
+}
+
+int q, string err = teile(7, 0)
+if (err != "") {
+    panic(err)            // Meldung ausgeben und abbrechen
+}
+q, _ = teile(8, 2)
+```
+
+### defer und range
+
+`defer f(x)` läuft am Ende des **Blocks**, in dem es steht (nicht erst am Ende der
+Funktion wie in Go), in umgekehrter Reihenfolge. Die Werte werden erst dann gelesen.
+
+```
+for (i, v := range zahlen) { }    // Index und Wert
+for (v := range zahlen) { }       // nur der Wert
+```
+
+`range` geht mit einer Array- oder String-Variable.
+
+### Eigene Packages
+
+`import "mathe"` lädt alle `.ty`-Dateien aus dem Ordner `mathe/` neben der ersten
+Datei. Sie beginnen mit `package mathe`. Aufruf: `mathe.Quadrat(7)`. Nur
+Funktionen mit großem Anfangsbuchstaben sind von außen sichtbar. Typen und globale
+Variablen teilen sich noch alle Packages. Beispiel: `beispiele/pakete`.
+
+### Funktionen als Werte
+
+```
+func(int) int f = doppelt
+int anwenden(func(int) int g, int x) { return g(x) }
+```
+
+Nur ohne Arrays und maps in der Signatur, und nicht in `par for`.
+
+### Generics
+
+```
+T groesser[T](T a, T b) {
+    if (a > b) {
+        return a
+    }
+    return b
+}
+
+groesser[int](3, 9)        // der Typ wird immer angegeben
+```
+
+### Mehrdimensionale Arrays
+
+`int[3][4] g`, Zugriff `g[i][j]`, als Parameter `int[][4] g`. Die erste Größe darf
+variabel sein, die weiteren sind feste Zahlen (nur Zahlen, `char`, `bool`).
+
+### float:64, uint und math
+
+| Typ | Größen | ohne Angabe |
+|---|---|---|
+| `int` | `int:8`, `int:16`, `int:32`, `int:64` | 32 Bit |
+| `uint` (ohne Vorzeichen) | `uint:8`, `uint:16`, `uint:32`, `uint:64` | 32 Bit |
+| `float` | `float:32`, `float:64` | 32 Bit |
+
+Gemischtes Rechnen braucht eine Umwandlung, z. B. `float:64(a) * b`. `float:64` wird
+mit bis zu 15 Stellen ausgegeben.
+
+`import "math"`: `Sqrt`, `Cbrt`, `Pow`, `Exp`, `Log`, `Log2`, `Log10`, `Sin`, `Cos`,
+`Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Hypot`, `Floor`, `Ceil`, `Round`, `Trunc`,
+`Abs`, `Mod`, `Min`, `Max` (alle mit `float:64`), dazu `math.Pi`, `math.E`,
+`math.Random()` (0 bis unter 1), `math.RandomInt(n)` und `math.Seed(s)`.
+Ohne `Seed` kommt bei jedem Start dieselbe Zufallsfolge.
+
 ### par for
 
 Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal).
@@ -316,9 +407,8 @@ Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal
 
 ## Noch nicht vorhanden
 
-Eigene Packages, andere Map-Typen als `map[string]int`,
-Maps in structs, Funktionen als Werte, mehrere Rückgabewerte, Generics,
-mehrdimensionale Arrays und `defer`.
+Methoden auf generischen Typen und generische structs, Closures, Interfaces,
+Maps und Arrays in structs mit variabler Größe, eigene Typen je Package.
 
 ## Benchmarks
 

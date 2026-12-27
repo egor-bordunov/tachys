@@ -174,7 +174,7 @@ func (g *gen) libCall(e *Expr, f libFunc) (string, string) {
 			args = append(args, "ptr "+v.ptr, "i32 "+v.size)
 			continue
 		}
-		t, v := g.value(e.Args[i])
+		t, v := g.typed(e.Args[i], want)
 		if t != want {
 			fail(e.Line, "%s erwartet %s, nicht %s", e.Text, want, t)
 		}

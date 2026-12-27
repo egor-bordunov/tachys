@@ -19,8 +19,37 @@ var specs = map[string]*regexp.Regexp{
 
 func (g *gen) push(line int, t, v, spec string) {
 	switch t {
-	case "int:8", "int:16":
-		t, v = "int", g.op("sext %s %s to i32", llType[t], v)
+	case "int:8", "int:16", "uint:8", "uint:16":
+		t, v = "int", g.extend(t, v, "i32")
+	case "uint", "uint:64":
+		if t == "uint" {
+			v = g.op("zext i32 %s to i64", v)
+		}
+		if spec == "" {
+			g.emit("call void @fmt_ulong(i64 %s)", v)
+			return
+		}
+		m := specs["int"].FindStringSubmatch(spec)
+		if m == nil {
+			fail(line, "ungültige Angabe %q für uint", spec)
+		}
+		conv := "u"
+		if m[2] != "" {
+			conv = m[2]
+		}
+		g.emit("call void @fmtf_long(ptr %s, i64 %s)", g.text("%"+m[1]+"ll"+conv), v)
+		return
+	case "float:64":
+		if spec == "" {
+			g.emit("call void @fmt_double(double %s)", v)
+		} else {
+			m := specs["float"].FindStringSubmatch(spec)
+			if m == nil {
+				fail(line, "ungültige Angabe %q für float", spec)
+			}
+			g.emit("call void @fmtf_float(ptr %s, double %s)", g.text("%"+m[1]+"f"), v)
+		}
+		return
 	case "int:64":
 		if spec == "" {
 			g.emit("call void @fmt_long(i64 %s)", v)
@@ -104,7 +133,7 @@ func (g *gen) format(line int, args []*Expr, newline bool) {
 		if g.enums[t] { // enum wird mit seinem Namen ausgegeben
 			t, v = "string", g.enumName(t, v)
 		}
-		if len(holes) > 0 && t != part(i, 1) && !(isInt(t) && part(i, 1) == "int") {
+		if len(holes) > 0 && t != part(i, 1) && !(isInt(t) && part(i, 1) == "int") && !(isFloat(t) && part(i, 1) == "float") {
 			fail(line, "Platzhalter {%s} bekommt %s", part(i, 1), t)
 		}
 		types, regs = append(types, t), append(regs, v)

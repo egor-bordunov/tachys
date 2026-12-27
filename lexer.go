@@ -17,7 +17,7 @@ var keywords = map[string]bool{
 	"package": true, "import": true, "const": true, "par": true,
 	"if": true, "else": true, "for": true, "while": true, "break": true, "continue": true, "return": true,
 	"true": true, "false": true, "map": true, "file": true, "void": true, "switch": true, "case": true, "default": true, "struct": true, "enum": true, "typedef": true,
-	"int": true, "float": true, "bool": true, "char": true, "string": true,
+	"int": true, "uint": true, "float": true, "bool": true, "char": true, "string": true,
 }
 
 // Längere Operatoren zuerst, damit "+=" nicht als "+" und "=" gelesen wird.
@@ -35,7 +35,7 @@ func endsStatement(t Token) bool {
 		return true
 	case "KEYWORD":
 		switch t.Text {
-		case "return", "break", "continue", "true", "false", "int", "float", "bool", "char", "string", "file":
+		case "return", "break", "continue", "true", "false", "int", "uint", "float", "bool", "char", "string", "file":
 			return true
 		}
 	case "OP":

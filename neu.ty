@@ -1,0 +1,108 @@
+package main
+
+import "fmt"
+import "strings"
+
+enum Farbe { ROT, BLAU }
+
+struct Punkt {
+    int x
+    string name
+}
+
+(int, string) teile(int a, int b) {
+    if (b == 0) {
+        return 0, "Division durch 0"
+    }
+    return a / b, ""
+}
+
+T groesser[T](T a, T b) {
+    if (a > b) {
+        return a
+    }
+    return b
+}
+
+int doppelt(int x) {
+    return x * 2
+}
+
+int anwenden(func(int) int f, int x) {
+    return f(x)
+}
+
+void zeige(string s) {
+    fmt.Println("defer:", s)
+}
+
+void zaehle(map[string]int m, string k) {
+    m[k]++
+}
+
+int aufraeumen() {
+    int[] a = {1, 2, 3}
+    defer fmt.Println("erst jetzt, a[0] =", a[0])
+    defer zeige("zuletzt angemeldet, zuerst dran")
+    return a[2]
+}
+
+void main() {
+    map[string]int anzahl = {"a": 1}
+    zaehle(anzahl, "b")
+    zaehle(anzahl, "b")
+    map[int]string namen = {1: "eins", 2: "zwei"}
+    namen[3] = "drei"
+    namen[1] += "!"
+    map[Farbe]float preis = {ROT: 1.5}
+    preis[BLAU] += 2.0
+    map[string]Punkt orte = {"start": {1, "A"}}
+    fmt.Println(anzahl["a"], anzahl["b"], anzahl["fehlt"], namen[1], namen[3], namen[9] == "")
+    fmt.Println(preis[ROT], preis[BLAU], orte["start"].name, orte["nix"].x, has(namen, 2), len(namen))
+    delete(namen, 2)
+    int summe = 0
+    int[] schluessel = keys(namen)
+    for (k := range schluessel) {
+        summe += k
+    }
+    fmt.Println(len(namen), has(namen, 2), summe)
+
+    map[int]int viele = {}
+    for (int i = 0; i < 100000; i++) {
+        viele[i % 5000] += 1
+    }
+    fmt.Println(len(viele), viele[4999])
+
+    int q, string err = teile(7, 2)
+    fmt.Println(q, err == "")
+    q, err = teile(1, 0)
+    fmt.Println(q, err)
+    _, err = teile(4, 2)
+    fmt.Println(err == "")
+
+    fmt.Println(aufraeumen())
+
+    string[] w = {"x", "y", "z"}
+    for (i, v := range w) {
+        fmt.Print("{int}={string} ", i, v)
+    }
+    string ab = "ab"
+    for (_, c := range ab) {
+        fmt.Print(c)
+    }
+    fmt.Println()
+
+    fmt.Println(groesser[int](3, 9), groesser[float](2.5, 1.0), groesser[int](8, 2))
+
+    func(int) int f = doppelt
+    fmt.Println(f(21), anwenden(f, 5), anwenden(doppelt, 8))
+
+    int[3][4] gitter
+    for (int i = 0; i < len(gitter); i++) {
+        for (int j = 0; j < len(gitter[i]); j++) {
+            gitter[i][j] = i * 10 + j
+        }
+    }
+    gitter[2][3]++
+    fmt.Println(gitter[1][2], gitter[2][3], len(gitter), len(gitter[0]))
+}

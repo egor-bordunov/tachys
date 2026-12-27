@@ -36,6 +36,14 @@ for f in ("beispiele/mehrere/main", "beispiele/mehrere/main.ll"):
     if os.path.exists(f):
         os.remove(f)
 
+# Ein eigenes Package aus einem Unterordner
+r = subprocess.run(["tests/tachys-bin", "beispiele/pakete/main.ty"], capture_output=True, text=True)
+out = subprocess.run(["beispiele/pakete/main"], capture_output=True, text=True).stdout if r.returncode == 0 else r.stdout + r.stderr
+check("beispiele/pakete", out == "49\n", out)
+for f in ("beispiele/pakete/main", "beispiele/pakete/main.ll"):
+    if os.path.exists(f):
+        os.remove(f)
+
 # Diese Programme müssen scheitern. Die erste Zeile nennt die erwartete Meldung.
 for src in sorted(glob.glob("tests/fehler/*.ty")):
     want = open(src).readline().removeprefix("//").strip()

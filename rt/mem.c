@@ -38,3 +38,9 @@ void tachys_bounds(long long index, long long size, int line, const char *file) 
     fprintf(stderr, "Absturz in %s, Zeile %d: Index %lld, aber die Länge ist %lld\n", file, line, index, size);
     exit(1);
 }
+
+void tachys_panic(const char *msg) {
+    fflush(stdout);
+    fprintf(stderr, "panic: %s\n", msg);
+    exit(2);
+}
