@@ -1,0 +1,53 @@
+// os: nach dem Go-Package os. Funktionen mit bool melden Erfolg,
+// die Ursache eines Fehlers steht in os.Error().
+// os.Args (ohne Klammern) sind die Argumente des Programms.
+// Zum Lesen und Schreiben in Stücken gibt es die Bibliothek io.
+
+string[] Args() = "os_args"
+void Exit(int code) = "os_exit"
+string Error() = "os_error"
+
+string Getenv(string key) = "os_getenv"
+bool HasEnv(string key) = "os_hasenv"
+bool Setenv(string key, string value) = "os_setenv"
+bool Unsetenv(string key) = "os_unsetenv"
+void Clearenv() = "os_clearenv"
+string[] Environ() = "os_environ"
+string ExpandEnv(string s) = "os_expandenv"
+
+string ReadFile(string name) = "os_readfile"
+bool WriteFile(string name, string data) = "os_writefile"
+bool AppendFile(string name, string data) = "os_appendfile"
+string[] ReadDir(string name) = "os_readdir"
+bool Exists(string name) = "os_exists"
+bool IsDir(string name) = "os_isdir"
+int:64 Size(string name) = "os_size"
+bool Mkdir(string name) = "os_mkdir"
+bool MkdirAll(string path) = "os_mkdirall"
+bool Remove(string name) = "os_remove"
+bool RemoveAll(string path) = "os_removeall"
+bool Rename(string from, string to) = "os_rename"
+bool Chmod(string name, int mode) = "os_chmod"
+bool Chown(string name, int uid, int gid) = "os_chown"
+bool Lchown(string name, int uid, int gid) = "os_lchown"
+bool Link(string from, string to) = "os_link"
+bool Symlink(string from, string to) = "os_symlink"
+string Readlink(string name) = "os_readlink"
+bool Truncate(string name, int:64 size) = "os_truncate"
+
+bool Chdir(string dir) = "os_chdir"
+string Getwd() = "os_getwd"
+string TempDir() = "os_tempdir"
+string UserHomeDir() = "os_home"
+string Executable() = "os_executable"
+string Hostname() = "os_hostname"
+string CreateTemp(string dir, string prefix) = "os_createtemp"
+string MkdirTemp(string dir, string prefix) = "os_mkdirtemp"
+
+int Getpid() = "os_getpid"
+int Getppid() = "os_getppid"
+int Getuid() = "os_getuid"
+int Geteuid() = "os_geteuid"
+int Getgid() = "os_getgid"
+int Getegid() = "os_getegid"
+int Getpagesize() = "os_getpagesize"

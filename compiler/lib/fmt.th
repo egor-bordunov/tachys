@@ -1,0 +1,11 @@
+// fmt: Ein- und Ausgabe für den Benutzer.
+// Print, Println, Sprint und Sprintln kennen Platzhalter und sind fest eingebaut.
+
+string ReadLine() = "in_readline"
+int ReadInt() = "in_readint"
+float ReadFloat() = "in_readfloat"
+int ReadByte() = "in_readbyte"
+bool EOF() = "in_eof"
+void PutByte(int a) = "out_putbyte"
+int ToInt(string a) = "str_toint"
+float ToFloat(string a) = "str_tofloat"

@@ -1,0 +1,33 @@
+// stdlib: nach C stdlib.h. malloc, realloc, free und sizeof sind ohne import da.
+
+const EXIT_SUCCESS = 0
+const EXIT_FAILURE = 1
+
+void Exit(int status) = "os_exit"
+void Abort() = "sl_abort"
+void QuickExit(int status) = "sl_quickexit"
+
+int Atoi(string s) = "sl_atoi"
+int:64 Atol(string s) = "sl_atol"
+float:64 Atof(string s) = "sl_atof"
+int:64 Strtol(string s, int base) = "sl_strtol"
+uint:64 Strtoul(string s, int base) = "sl_strtoul"
+
+int Rand() = "sl_rand"
+void Srand(int seed) = "sl_srand"
+
+int Abs(int n) = "sl_abs"
+int:64 Labs(int:64 n) = "sl_labs"
+int Div(int a, int b) = "sl_div"
+int Mod(int a, int b) = "sl_mod"
+
+string Getenv(string name) = "os_getenv"
+int System(string command) = "sl_system"
+
+// qsort und bsearch für die üblichen Arrays
+void SortInts(int[] a) = "sl_sortints"
+void SortFloats(float[] a) = "sl_sortfloats"
+void SortDoubles(float:64[] a) = "sl_sortdoubles"
+void SortStrings(string[] a) = "sl_sortstrings"
+int SearchInts(const int[] a, int x) = "sl_searchints"
+int SearchStrings(const string[] a, string x) = "sl_searchstrings"

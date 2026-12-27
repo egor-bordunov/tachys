@@ -11,11 +11,11 @@ Go 1.22 oder neuer und ein aktuelles clang (ab Version 15). macOS oder Linux.
 ## Schnellstart
 
 ```sh
-go run . hallo.ty
-./hallo
+go run . beispiele/hallo.ty
+./beispiele/hallo
 ```
 
-Neue Nutzer beginnen mit dem [Guide](GUIDE.md).
+Neue Nutzer beginnen mit dem [Guide](docs/GUIDE.md).
 
 ## Compiler benutzen
 
@@ -24,6 +24,7 @@ go run . programm.ty                 # ein Programm
 go run . main.ty helfer.ty           # mehrere Dateien, alle mit package main
 go run . -fast programm.ty           # ohne Grenzprüfung
 python3 tests/run.py                 # alle Tests
+./benchmarks/bench.sh                # Benchmarks
 ```
 
 ## Sprachreferenz
@@ -389,6 +390,28 @@ mit bis zu 15 Stellen ausgegeben.
 `math.Random()` (0 bis unter 1), `math.RandomInt(n)` und `math.Seed(s)`.
 Ohne `Seed` kommt bei jedem Start dieselbe Zufallsfolge.
 
+### Header
+
+Jede Bibliothek hat eine Header-Datei in `compiler/lib/`, dort stehen alle Funktionen und
+Konstanten. Eine Zeile verbindet den Tachys-Namen mit der C-Funktion:
+
+```
+float:64 Sqrt(float:64 x) = "sqrt"
+```
+
+Eingebunden wird ein Header mit `import`.
+
+| Header | Inhalt |
+|---|---|
+| `compiler/lib/os.th` | Argumente (`os.Args`), Umgebung, Dateien und Ordner, Prozess |
+| `compiler/lib/math.th` | Go `math` und C `math.h`, Konstanten, Zufall |
+| `compiler/lib/stdlib.th` | `Atoi`, `Strtol`, Sortieren und Suchen, `System`, `Exit` |
+| `compiler/lib/strings.th`, `compiler/lib/io.th`, `compiler/lib/fmt.th` | wie oben beschrieben |
+
+`os`-Funktionen mit `bool` melden Erfolg, die Ursache steht in `os.Error()`.
+Wo Go zwei Ergebnisse liefert, gibt es zwei Funktionen (`FrexpFrac`, `FrexpExp`,
+`ModfInt`, `ModfFrac`, `Lgamma`, `LgammaSign`). `Sincos` sind `Sin` und `Cos`.
+
 ### par for
 
 Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal).
@@ -413,7 +436,7 @@ Maps und Arrays in structs mit variabler Größe, eigene Typen je Package.
 ## Benchmarks
 
 ```sh
-./bench.sh
+./benchmarks/bench.sh
 ```
 
 Vergleicht mit C, C++, Go, Rust, Zig und Assembler. Braucht Python 3; fehlende
@@ -421,10 +444,24 @@ Compiler werden übersprungen. Ergebnisse hängen stark vom Rechner ab.
 
 ## Aufbau
 
+```
+main.go        der Befehl: liest die Argumente
+compiler/      der Compiler
+  lib/         Header der Bibliotheken
+  rt/          Laufzeit in C
+beispiele/     Programme in Tachys
+tests/         run.py, erwartete Ausgaben, Fehlerfälle
+benchmarks/    Vergleich mit anderen Sprachen
+docs/          Guide
+```
+
+Dateien in `compiler/`:
+
 | Datei | Aufgabe |
 |---|---|
-| `lexer.go` | Quelltext in Tokens |
-| `parser.go` | Syntaxbaum |
-| `codegen.go`, `par.go`, `fmt.go`, `lib.go` | Typprüfung und LLVM-IR |
-| `main.go` | ruft clang auf |
-| `rt/` | Laufzeit in C (Threads, fmt, io, Map) |
+| `build.go` | Ablauf, Aufruf von clang, Fehlermeldungen |
+| `lexer.go`, `parser.go`, `types.go`, `packages.go`, `headers.go` | Quelltext, Header und Packages einlesen |
+| `codegen.go`, `statements.go` | Typprüfung und LLVM-IR |
+| `numbers.go`, `pointers.go`, `memory.go`, `copy.go`, `maps.go` | Zahlen, Zeiger, Speicher, Maps |
+| `features.go`, `par.go` | Generics, range, defer, `par for` |
+| `library.go`, `print.go` | Aufrufe der Bibliotheken und Ausgabe |

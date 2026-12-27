@@ -1,0 +1,19 @@
+# In beispiele/ und benchmarks/tachys/ nur den Quelltext behalten
+beispiele/**
+!beispiele/**/
+!beispiele/**/*.ty
+benchmarks/tachys/*
+!benchmarks/tachys/*.ty
+benchmarks/out/
+
+# Zwischendateien
+*.ll
+tests/tachys-bin
+tests/fehler/*
+!tests/fehler/**/
+!tests/fehler/**/*.ty
+__pycache__/
+.DS_Store
+
+# Übungsprogramm aus dem Guide
+/start

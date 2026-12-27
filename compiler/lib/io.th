@@ -1,0 +1,16 @@
+// io: Dateien.
+// Write und Writeln kennen Platzhalter und sind fest eingebaut.
+
+file Open(string a, string b) = "io_open"
+void Close(file a) = "io_close"
+bool Ok(file a) = "io_ok"
+bool EOF(file a) = "io_eof"
+bool Error(file a) = "io_error"
+string ReadLine(file a) = "io_readline"
+int ReadByte(file a) = "io_readbyte"
+void WriteByte(file a, int b) = "io_writebyte"
+void Seek(file a, int b) = "io_seek"
+void Rewind(file a) = "io_rewind"
+int Tell(file a) = "io_tell"
+bool Remove(string a) = "io_remove"
+bool Rename(string a, string b) = "io_rename"

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Baut alle Beispiele und vergleicht die Ausgabe. --neu schreibt die Sollwerte neu."""
-import glob, os, subprocess, sys
+import glob, os, subprocess, sys, tempfile
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 failed = 0
+scratch = tempfile.mkdtemp()  # hier dürfen die Beispiele Dateien anlegen
 
 def check(name, ok, detail=""):
     global failed
@@ -13,16 +14,17 @@ def check(name, ok, detail=""):
         print(detail[:600])
 
 subprocess.run(["go", "build", "-o", "tests/tachys-bin", "."], check=True)
-for src in sorted(glob.glob("*.ty")):
+for src in sorted(glob.glob("beispiele/*.ty")):
     name = src[:-3]
+    short = os.path.basename(name)
     build = subprocess.run(["tests/tachys-bin", src], capture_output=True, text=True)
     if build.returncode:
         check(name, False, build.stdout + build.stderr)
         continue
-    out = subprocess.run(["./" + name], input="17\n", capture_output=True, text=True).stdout
+    out = subprocess.run([os.path.abspath(name)], input="17\n", capture_output=True, text=True, cwd=scratch).stdout
     for f in (name, name + ".ll"):
         os.remove(f)
-    want = f"tests/{name}.out"
+    want = f"tests/{short}.out"
     if "--neu" in sys.argv:
         open(want, "w").write(out)
     expected = open(want).read() if os.path.exists(want) else None

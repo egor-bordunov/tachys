@@ -1,0 +1,38 @@
+package main
+
+import "fmt"
+import "math"
+import "os"
+import "stdlib"
+import "strings"
+
+void main() {
+    string[] args = os.Args
+    fmt.Println("Argumente:", len(args) - 1)
+
+    string dir = os.MkdirTemp("", "tachys")
+    string datei = dir + "/a.txt"
+    fmt.Println(os.WriteFile(datei, "eins\n"), os.AppendFile(datei, "zwei\n"), os.Size(datei))
+    fmt.Print(os.ReadFile(datei))
+    fmt.Println(os.MkdirAll(dir + "/x/y"), os.IsDir(dir + "/x/y"), os.Exists(dir + "/nix"))
+    string[] namen = os.ReadDir(dir)
+    fmt.Println(strings.Join(namen, ","))
+    fmt.Println(os.Rename(datei, dir + "/b.txt"), os.RemoveAll(dir), os.Exists(dir))
+    fmt.Println(os.ReadFile(dir + "/b.txt") == "", os.Error() != "")
+
+    os.Setenv("TACHYS", "schnell")
+    fmt.Println(os.Getenv("TACHYS"), os.ExpandEnv("ist ${TACHYS}: $TACHYS!"), os.HasEnv("GIBTSNICHT"))
+    os.Unsetenv("TACHYS")
+    fmt.Println(os.HasEnv("TACHYS"), os.Getpid() > 0, len(os.Getwd()) > 0)
+
+    int[] z = {5, -2, 9, 1}
+    stdlib.SortInts(z)
+    fmt.Println(z[0], z[3], stdlib.SearchInts(z, 5), stdlib.SearchInts(z, 4))
+    string[] w = {"pear", "apfel", "kiwi"}
+    stdlib.SortStrings(w)
+    fmt.Println(strings.Join(w, " "))
+    fmt.Println(stdlib.Atoi("42") + 1, stdlib.Strtol("ff", 16), stdlib.Atof("2.5"), stdlib.Abs(-7), stdlib.Mod(7, 0))
+    fmt.Println(math.MaxInt32, math.MaxInt64, math.MaxUint64, math.Sqrt2, math.FrexpExp(8.0), math.Float64bits(1.0))
+    defer fmt.Println("wird bei os.Exit nicht ausgeführt")
+    os.Exit(stdlib.EXIT_SUCCESS)
+}
