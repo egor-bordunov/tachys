@@ -317,7 +317,7 @@ func (g *gen) funcCall(e *Expr, v variable) (string, string) {
 		}
 		args = append(args, llType[t]+" "+x)
 	}
-	fn := g.op("load ptr, ptr %s", v.ptr)
+	fn := g.notNull(g.op("load ptr, ptr %s", v.ptr), e.Line)
 	code := fmt.Sprintf("call %s %s(%s)", llType[ret], fn, strings.Join(args, ", "))
 	if ret == "void" {
 		g.emit("%s", code)

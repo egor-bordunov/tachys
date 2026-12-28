@@ -32,6 +32,8 @@ type gen struct {
 	n                      int
 	funcs                  map[string]*Func
 	growing                map[string]bool
+	escaping               map[string]bool
+	unsafe                 int
 	deferred               []deferred
 	global                 map[string]variable
 	changesGlobals         map[string]bool
@@ -113,7 +115,7 @@ var floatOps = map[string]string{
 }
 
 var intOps = map[string]string{
-	"+": "add nsw", "-": "sub nsw", "*": "mul nsw", "/": "sdiv", "%": "srem",
+	"+": "add", "-": "sub", "*": "mul", "/": "sdiv", "%": "srem",
 	"&": "and", "|": "or", "^": "xor", "<<": "shl", ">>": "ashr",
 	"<": "icmp slt", "<=": "icmp sle", ">": "icmp sgt", ">=": "icmp sge",
 }
@@ -158,6 +160,12 @@ func (g *gen) binary(op, t, a, b string, line int) (string, string) {
 	if (op == "/" || op == "%") && b == "0" {
 		fail(line, "Division durch 0")
 	}
+	if op == "/" || op == "%" {
+		b = g.divisor(t, a, b, line)
+	}
+	if op == "<<" || op == ">>" { // zu große Verschiebungen wären undefiniert
+		b = g.op("and %s %s, %d", llType[t], b, intBits[t]-1)
+	}
 	result := t
 	if strings.HasPrefix(code, "icmp") {
 		result = "bool"
@@ -200,6 +208,10 @@ func (g *gen) value(e *Expr) (string, string) {
 		return "float", floatConstant(f)
 	case "NULL":
 		return "null", "null"
+	case "MAKECHAN":
+		return g.makeChan(e)
+	case "RECV":
+		return g.receive(e)
 	case "MALLOC":
 		return g.malloc(e)
 	case "SIZEOF":
@@ -229,6 +241,9 @@ func (g *gen) value(e *Expr) (string, string) {
 			return t, "@tc_" + f.Name
 		}
 		v := g.lookup(e.Text, e.Line)
+		if isChan(v.typ) { // ein Channel darf weitergereicht werden
+			return v.typ, v.ptr
+		}
 		if isRef(v.typ) {
 			fail(e.Line, "%s kann man so nicht benutzen", e.Text)
 		}
@@ -321,7 +336,7 @@ func allocator(llvm string) string {
 func isHandle(t string) bool { return t == "file" || t == "builder" || t == "reader" }
 
 // isRef: wird als Referenz weitergegeben.
-func isRef(t string) bool { return isMap(t) || isHandle(t) }
+func isRef(t string) bool { return isMap(t) || isHandle(t) || isChan(t) }
 
 func (g *gen) key(e *Expr) string {
 	t, v := g.value(e)
@@ -425,6 +440,9 @@ func (g *gen) call(e *Expr) (string, string) {
 		}
 		a := e.Args[0]
 		if a.Kind == "IDENT" {
+			if v := g.lookup(a.Text, a.Line); isChan(v.typ) {
+				return "int", g.op("call i32 @chan_len(ptr %s)", v.ptr)
+			}
 			if v := g.lookup(a.Text, a.Line); isMap(v.typ) {
 				return "int", g.op("call i32 @map_len(ptr %s)", v.ptr)
 			} else if v.size != "" {
@@ -632,11 +650,6 @@ func (g *gen) stmt(s *Stmt) {
 			g.returnArray(s)
 			return
 		}
-		if s.Value != nil && s.Value.Kind == "UNARY" && s.Value.Text == "&" {
-			if name := root(s.Value.Args[0]); name != "" && g.global[name].ptr == "" {
-				fail(s.Line, "&%s ist nach dem return ungültig, nimm new", name)
-			}
-		}
 		var t, v = "void", ""
 		if s.Value != nil {
 			t, v = g.typed(s.Value, g.current.Ret)
@@ -670,6 +683,12 @@ func (g *gen) stmt(s *Stmt) {
 		g.emit("br label %%%s", target)
 		g.label(g.name("after"))
 	case "BLOCK":
+		if s.Unsafe {
+			g.unsafe++
+			g.block(s.Body)
+			g.unsafe--
+			return
+		}
 		g.block(s.Body)
 	case "SWITCH":
 		g.switchStmt(s)
@@ -677,6 +696,10 @@ func (g *gen) stmt(s *Stmt) {
 		for _, x := range s.Body {
 			g.stmt(x)
 		}
+	case "GO":
+		g.spawn(s)
+	case "SEND":
+		g.send(s)
 	case "DEFER":
 		d := deferred{s.Body[0], append([]map[string]variable{}, g.scopes...)}
 		g.deferred = append(g.deferred, d)
@@ -694,9 +717,20 @@ func (g *gen) stmt(s *Stmt) {
 			if t == "void" || strings.HasSuffix(t, "[]") {
 				fail(s.Line, "%s geht hier nicht", t)
 			}
-			p := g.alloca(t)
+			p := g.home(s.Name, t)
 			g.emit("store %s %s, ptr %s", llType[t], v, p)
 			scope[s.Name] = variable{typ: t, ptr: p}
+			return
+		}
+		if isChan(s.Type) {
+			if s.Value == nil {
+				fail(s.Line, "%s braucht make(chan %s, Plätze)", s.Name, elemOf(s.Type))
+			}
+			t, v := g.value(s.Value)
+			if t != s.Type {
+				fail(s.Line, "%s ist %s, der Wert ist %s", s.Name, s.Type, t)
+			}
+			scope[s.Name] = variable{typ: t, ptr: v}
 			return
 		}
 		if s.Type == "builder" || s.Type == "reader" {
@@ -741,7 +775,7 @@ func (g *gen) stmt(s *Stmt) {
 		if t != s.Type {
 			fail(s.Line, "%s ist %s, der Wert ist %s", s.Name, s.Type, t)
 		}
-		p := g.alloca(t)
+		p := g.home(s.Name, t)
 		g.emit("store %s %s, ptr %s", llType[t], v, p)
 		scope[s.Name] = variable{typ: t, ptr: p, constant: s.Const}
 	case "ASSIGN":
@@ -749,7 +783,7 @@ func (g *gen) stmt(s *Stmt) {
 		if dst.constant {
 			fail(s.Line, "%s ist const", s.Name)
 		}
-		if isHandle(dst.typ) {
+		if isHandle(dst.typ) || isChan(dst.typ) {
 			fail(s.Line, "%s kann man nicht neu zuweisen", dst.typ)
 		}
 		if isMap(dst.typ) {
@@ -876,6 +910,7 @@ func returns(list []*Stmt) bool {
 
 func (g *gen) function(f *Func) string {
 	g.findGrowing(f)
+	g.findEscaping(f)
 	g.allocas.Reset()
 	g.code.Reset()
 	g.current = f
@@ -902,7 +937,7 @@ func (g *gen) function(f *Func) string {
 			scope[p.Name] = variable{typ: p.Type, ptr: reg, constant: p.Const}
 			continue
 		}
-		at := g.alloca(p.Type)
+		at := g.home(p.Name, p.Type)
 		g.emit("store %s %s, ptr %s", llType[p.Type], reg, at)
 		scope[p.Name] = variable{typ: p.Type, ptr: at, constant: p.Const}
 	}
@@ -917,8 +952,16 @@ func (g *gen) function(f *Func) string {
 		}
 		end = "unreachable"
 	}
-	return fmt.Sprintf("define %s @%s(%s) {\nentry:\n%s%s  %s\n}\n\n", ret, name, strings.Join(params, ", "), g.allocas.String(), g.code.String(), end)
+	linkage := "internal "
+	if f.Name == "main" {
+		linkage = ""
+	}
+	return fmt.Sprintf("define "+linkage+"%s @%s(%s) #0 {\nentry:\n%s%s  %s\n}\n\n", ret, name, strings.Join(params, ", "), g.allocas.String(), g.code.String(), end)
 }
+
+// targetAttrs: für welche CPU clang baut. Ohne sie darf clang die Laufzeit
+// nicht in unsere Funktionen einsetzen (Inlining).
+var targetAttrs string
 
 func Generate(prog *Program) (ir string, err error) {
 	funcs := prog.Funcs
@@ -950,5 +993,5 @@ func Generate(prog *Program) (ir string, err error) {
 	for _, f := range funcs {
 		out.WriteString(g.function(f))
 	}
-	return types + g.globals.String() + "\ndeclare void @fmt_long(i64)\ndeclare void @fmt_ulong(i64)\ndeclare void @fmt_double(double)\ndeclare void @fmtf_long(ptr, i64)\ndeclare void @fmt_char(i32)\ndeclare ptr @str_from(ptr, i32)\ndeclare void @map_delete(ptr, ptr)\ndeclare ptr @tachys_calloc_atomic(i64, i64)\ndeclare ptr @memmove(ptr, ptr, i64)\ndeclare ptr @tachys_append(ptr, ptr, ptr, i64)\ndeclare void @tachys_free_slot(ptr)\ndeclare ptr @tachys_realloc(ptr, i64)\ndeclare void @tachys_bounds(i64, i64, i32, ptr) noreturn cold\ndeclare ptr @map_new(i64, i64, i32)\ndeclare ptr @map_find(ptr, ptr)\ndeclare ptr @map_insert(ptr, ptr)\ndeclare ptr @map_keys(ptr, ptr)\ndeclare void @tachys_panic(ptr) noreturn\ndeclare void @tachys_lock()\ndeclare ptr @memcpy(ptr, ptr, i64)\ndeclare void @tachys_unlock()\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare ptr @tachys_calloc(i64, i64)\ndeclare void @tachys_free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + libDeclarations() + out.String() + g.extra.String(), nil
+	return types + g.globals.String() + "\ndeclare void @fmt_long(i64)\ndeclare void @fmt_ulong(i64)\ndeclare void @fmt_double(double)\ndeclare void @fmtf_long(ptr, i64)\ndeclare void @fmt_char(i32)\ndeclare ptr @str_from(ptr, i32)\ndeclare void @map_delete(ptr, ptr)\ndeclare ptr @tachys_calloc_atomic(i64, i64)\ndeclare ptr @memmove(ptr, ptr, i64)\ndeclare ptr @tachys_append(ptr, ptr, ptr, i64)\ndeclare void @tachys_free_slot(ptr)\ndeclare ptr @tachys_realloc(ptr, i64)\ndeclare void @tachys_bounds(i64, i64, i32, ptr) noreturn cold\ndeclare ptr @map_new(i64, i64, i32)\ndeclare ptr @map_find(ptr, ptr)\ndeclare ptr @map_insert(ptr, ptr)\ndeclare ptr @map_keys(ptr, ptr)\ndeclare void @tachys_panic(ptr) noreturn\ndeclare void @tachys_trap(ptr, ptr, i32) noreturn cold\ndeclare ptr @tachys_append_atomic(ptr, ptr, ptr, i64)\ndeclare void @tachys_go(ptr, ptr)\ndeclare ptr @chan_new(i64, i32)\ndeclare void @chan_send(ptr, ptr)\ndeclare void @chan_recv(ptr, ptr)\ndeclare i32 @chan_len(ptr)\ndeclare void @tachys_lock()\ndeclare ptr @memcpy(ptr, ptr, i64)\ndeclare void @tachys_unlock()\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare ptr @tachys_calloc(i64, i64)\ndeclare void @tachys_free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + saturateDeclarations() + libDeclarations() + out.String() + g.extra.String() + "\nattributes #0 = { nounwind " + targetAttrs + "}\n", nil
 }

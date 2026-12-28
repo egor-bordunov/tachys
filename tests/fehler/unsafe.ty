@@ -1,0 +1,6 @@
+// geht nur in unsafe
+package main
+void main() {
+    int* p = malloc(int, 2)
+    p[5] = 1
+}

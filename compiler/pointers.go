@@ -55,6 +55,10 @@ func (g *gen) register(t string, line int) {
 		g.registerMap(t, line)
 		return
 	}
+	if isChan(t) {
+		g.registerChan(t, line)
+		return
+	}
 	if isFunc(t) {
 		g.registerFunc(t, line)
 		return
@@ -148,7 +152,7 @@ func (g *gen) addr(e *Expr) (string, string) {
 		if !isPointer(t) {
 			fail(e.Line, "* geht nur mit einem Zeiger, nicht mit %s", t)
 		}
-		return strings.TrimSuffix(t, "*"), v
+		return strings.TrimSuffix(t, "*"), g.notNull(v, e.Line)
 	}
 	t, v := g.value(e)
 	p := g.alloca(t)
@@ -159,7 +163,7 @@ func (g *gen) addr(e *Expr) (string, string) {
 // member geht zu einem Feld; Zeiger werden dabei von selbst verfolgt.
 func (g *gen) member(t, p, name string, line int) (string, string) {
 	if isPointer(t) {
-		t, p = strings.TrimSuffix(t, "*"), g.op("load ptr, ptr %s", p)
+		t, p = strings.TrimSuffix(t, "*"), g.notNull(g.op("load ptr, ptr %s", p), line)
 	}
 	i, ft := g.field(t, name, line)
 	return ft, g.op("getelementptr inbounds %s, ptr %s, i32 0, i32 %d", llType[t], p, i)
@@ -167,12 +171,15 @@ func (g *gen) member(t, p, name string, line int) (string, string) {
 
 func (g *gen) at(t, p string, index *Expr, line int) (string, string) {
 	if isPointer(t) { // p[i] wie in C, ohne Grenzprüfung
+		if g.unsafe == 0 {
+			fail(line, "p[i] ist nicht speichersicher und geht nur in unsafe { }")
+		}
 		it, i := g.value(index)
 		if !isInt(it) {
 			fail(line, "Index muss int sein")
 		}
 		elem := strings.TrimSuffix(t, "*")
-		base := g.op("load ptr, ptr %s", p)
+		base := g.notNull(g.op("load ptr, ptr %s", p), line)
 		return elem, g.op("getelementptr %s, ptr %s, %s %s", llType[elem], base, llType[it], i)
 	}
 	elem, n, ok := fixed(t)
@@ -218,7 +225,14 @@ func (g *gen) index(e *Expr) (string, string) {
 		if !isInt(it) {
 			fail(e.Line, "Index muss int sein")
 		}
-		return "char", g.op("load i8, ptr %s", g.op("getelementptr i8, ptr %s, %s %s", s, llType[it], n))
+		wide := n
+		if intBits[it] != 64 {
+			wide = g.extend(it, n, "i64")
+		}
+		if !unchecked {
+			g.guard(g.op("icmp ult i64 %s, %s", wide, g.op("call i64 @strlen(ptr %s)", s)), "Index außerhalb des Strings", e.Line)
+		}
+		return "char", g.op("load i8, ptr %s", g.op("getelementptr i8, ptr %s, i64 %s", s, wide))
 	}
 	return g.load(g.at(t, p, i, e.Line))
 }
@@ -251,7 +265,7 @@ func (g *gen) allocate(e *Expr) (string, string) {
 func (g *gen) receiver(e *Expr, want Param, t, p string) string {
 	obj := e.Args[0]
 	if isPointer(t) {
-		t, p = strings.TrimSuffix(t, "*"), g.op("load ptr, ptr %s", p)
+		t, p = strings.TrimSuffix(t, "*"), g.notNull(g.op("load ptr, ptr %s", p), e.Line)
 	} else if isPointer(want.Type) {
 		if !addressable(obj) {
 			fail(e.Line, "%s ändert sein Objekt und braucht eine Variable", e.Text)

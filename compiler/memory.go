@@ -81,7 +81,7 @@ func (g *gen) appendCall(e *Expr) (string, string) {
 	if t != elem {
 		fail(e.Line, "%s nimmt %s, nicht %s", name, elem, t)
 	}
-	at := g.op("call ptr @tachys_append(ptr %s, ptr %s, ptr %s, i64 %s)", v.data, v.count, v.room, sizeOf(llType[elem]))
+	at := g.op("call ptr @%s(ptr %s, ptr %s, ptr %s, i64 %s)", strings.Replace(allocator(llType[elem]), "calloc", "append", 1), v.data, v.count, v.room, sizeOf(llType[elem]))
 	g.emit("store %s %s, ptr %s", llType[t], x, at)
 	return "void", ""
 }

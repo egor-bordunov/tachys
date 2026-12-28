@@ -116,6 +116,13 @@ func (g *gen) mapAssign(s *Stmt, m variable) {
 		if t != vt {
 			fail(s.Line, "%s zwischen %s und %s", s.Op, vt, t)
 		}
+		if vt != "string" { // nur einmal suchen: ein neuer Platz ist schon 0
+			slot := g.op("call ptr @map_insert(ptr %s, ptr %s)", m.ptr, key)
+			old := g.op("load %s, ptr %s", llType[vt], slot)
+			_, v = g.binary(s.Op[:len(s.Op)-1], vt, old, v, s.Line)
+			g.emit("store %s %s, ptr %s", llType[vt], v, slot)
+			return
+		}
 		_, old := g.mapGet(m, key)
 		t, v = g.binary(s.Op[:len(s.Op)-1], vt, old, v, s.Line)
 	}

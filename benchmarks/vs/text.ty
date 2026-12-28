@@ -1,0 +1,14 @@
+package main
+
+import "fmt"
+import "strings"
+
+void main() {
+    int summe = 0
+    for (int i = 0; i < 300000; i++) {
+        string s = "eintrag-" + fmt.Sprint(i) + ";wert"
+        string gross = strings.ToUpper(s)
+        summe += len(gross) + strings.Index(s, ";")
+    }
+    fmt.Println(summe)
+}

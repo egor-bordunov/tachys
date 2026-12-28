@@ -1,0 +1,7 @@
+// Index außerhalb des Strings
+package main
+void main() {
+    string s = "ab"
+    int i = 2
+    char c = s[i]
+}

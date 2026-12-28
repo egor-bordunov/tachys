@@ -9,12 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 )
 
 //go:embed rt/*.c rt/*.h
-var runtime embed.FS
+var runtimeFiles embed.FS
 
 // gcFlags sucht den Boehm-Collector (bdw-gc). Leer heißt: nicht installiert.
 func gcFlags(dir string) []string {
@@ -64,63 +65,122 @@ func explain(err error, files []string) string {
 	return fmt.Sprintf("%s\n\n  %4d | %s\n", msg, line, lines[line-1])
 }
 
-func build(files []string) error {
+// targetOf fragt clang, für welche CPU -march=native baut.
+func targetOf(dir string) string {
+	src := filepath.Join(dir, "cpu.c")
+	if os.WriteFile(src, []byte("void f(void) {}\n"), 0644) != nil {
+		return ""
+	}
+	out, err := exec.Command("clang", "-O3", "-march=native", "-S", "-emit-llvm", "-o", "-", src).Output()
+	if err != nil {
+		return ""
+	}
+	var attrs string
+	for _, name := range []string{"target-cpu", "target-features", "frame-pointer"} {
+		if m := regexp.MustCompile(`"` + name + `"="[^"]*"`).Find(out); m != nil {
+			attrs += string(m) + " "
+		}
+	}
+	return attrs
+}
+
+func build(files []string, opt Options) (string, error) {
 	file := files[0]
+	out := strings.TrimSuffix(file, ".ty")
+	if out == file {
+		return "", fmt.Errorf("die Datei muss auf .ty enden")
+	}
+	cfg, err := findConfig(file)
+	if err != nil {
+		return "", err
+	}
+	unchecked = opt.Fast || cfg.checksOff
+	dir, err := os.MkdirTemp("", "tachys")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	if _, err := exec.LookPath("clang"); err != nil {
+		return "", fmt.Errorf("clang fehlt (macOS: xcode-select --install, Linux: apt install clang)")
+	}
+	targetAttrs = targetOf(dir)
 	toks, names, err := lexAll(files)
 	fileNames = names
 	if err != nil {
-		return err
+		return "", err
 	}
-	funcs, err := Parse(toks)
+	prog, err := Parse(toks)
 	if err != nil {
-		return err
+		return "", err
 	}
-	ir, err := Generate(funcs)
+	ir, err := Generate(prog)
 	if err != nil {
-		return err
+		return "", err
 	}
-	out := strings.TrimSuffix(file, ".ty")
-	if out == file {
-		return fmt.Errorf("die Datei muss auf .ty enden")
+	ll := filepath.Join(dir, "program.ll")
+	if opt.KeepIR {
+		ll = out + ".ll"
 	}
-	if err := os.WriteFile(out+".ll", []byte(ir), 0644); err != nil {
-		return err
+	if err := os.WriteFile(ll, []byte(ir), 0644); err != nil {
+		return "", err
 	}
-	dir, err := os.MkdirTemp("", "tachys-rt")
+	args := []string{"-O3", "-march=native", "-Wno-override-module", ll, "-pthread", "-lm", "-o", out}
+	entries, err := runtimeFiles.ReadDir("rt")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.RemoveAll(dir)
-	args := []string{"-O3", "-march=native", "-Wno-override-module", out + ".ll", "-pthread", "-lm", "-o", out}
-	for _, name := range []string{"par.c", "fmt.c", "map.c", "io.c", "strings.c", "mem.c", "mem.h", "case.h", "math.c", "os.c", "stdlib.c"} {
-		code, err := runtime.ReadFile("rt/" + name)
+	for _, e := range entries {
+		code, err := runtimeFiles.ReadFile("rt/" + e.Name())
 		if err != nil {
-			return err
+			return "", err
 		}
-		path := filepath.Join(dir, name)
+		path := filepath.Join(dir, e.Name())
 		if err := os.WriteFile(path, code, 0644); err != nil {
-			return err
+			return "", err
 		}
-		if strings.HasSuffix(name, ".c") {
+		if strings.HasSuffix(path, ".c") {
 			args = append(args, path)
 		}
 	}
-	if flags := gcFlags(dir); flags != nil {
-		args = append(args, flags...)
-	} else {
-		fmt.Println("Hinweis: bdw-gc fehlt, Strings werden nicht freigegeben (macOS: brew install bdw-gc)")
+	flags := gcFlags(dir)
+	if flags == nil {
+		return "", fmt.Errorf("der Garbage Collector fehlt (macOS: brew install bdw-gc, Linux: apt install libgc-dev)")
 	}
-	cmd := exec.Command("clang", args...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	args = append(append(args, flags...), cfg.defines()...)
+	// -flto erlaubt clang, Laufzeit und Programm zusammen zu optimieren.
+	if exec.Command("clang", append(args, "-flto")...).Run() == nil {
+		return out, nil
+	}
+	msg, err := exec.Command("clang", args...).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("interner Fehler im Compiler, bitte melden. clang sagt:\n%s", msg)
+	}
+	return out, nil
 }
 
-// Build baut aus den Dateien ein Programm neben der ersten Datei.
-// fast schaltet die Grenzprüfung ab. Die Fehlermeldung nennt Datei und Zeile.
-func Build(files []string, fast bool) error {
-	unchecked = fast
-	if err := build(files); err != nil {
-		return errors.New(explain(err, fileNames))
+type Options struct {
+	Fast   bool // ohne Prüfungen
+	KeepIR bool // LLVM-IR neben dem Programm behalten
+}
+
+// Build baut aus den Dateien ein Programm neben der ersten Datei und liefert
+// dessen Pfad. Die Fehlermeldung nennt Datei und Zeile.
+func Build(files []string, opt Options) (out string, err error) {
+	crash := func(r any) error {
+		return fmt.Errorf("interner Fehler im Compiler, bitte mit dem Programm melden: %v", r)
 	}
-	return nil
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = "", crash(r)
+		}
+	}()
+	out, err = build(files, opt)
+	var broken runtime.Error
+	if errors.As(err, &broken) {
+		return "", crash(broken)
+	}
+	if err != nil {
+		return "", errors.New(explain(err, fileNames))
+	}
+	return out, nil
 }

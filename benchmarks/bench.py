@@ -2,7 +2,7 @@ import shutil, subprocess, time
 
 CFLAGS = ["-O3", "-march=native"]
 SAXPY = [
-    ("Tachys", "go", [["go", "run", "..", "-fast", "tachys/bench.ty"]], "tachys/bench"),
+    ("Tachys", "go", [["go", "run", "..", "tachys/bench.ty"]], "tachys/bench"),
     ("C", "clang", [["clang", *CFLAGS, "c/bench.c", "-o", "out/c"]], "out/c"),
     ("C++", "clang++", [["clang++", *CFLAGS, "cpp/bench.cpp", "-o", "out/cpp"]], "out/cpp"),
     ("Go", "go", [["go", "build", "-o", "out/go", "./golang"]], "out/go"),
@@ -11,7 +11,7 @@ SAXPY = [
     ("ASM", "clang", [["clang", *CFLAGS, "asm/main.c", "asm/saxpy.S", "-o", "out/asm"]], "out/asm"),
 ]
 HEAVY = [
-    ("Tachys par for", "go", [["go", "run", "..", "-fast", "tachys/heavy.ty"]], "tachys/heavy"),
+    ("Tachys par for", "go", [["go", "run", "..", "tachys/heavy.ty"]], "tachys/heavy"),
     ("C ein Kern", "clang", [["clang", *CFLAGS, "c/heavy.c", "../compiler/rt/par.c", "-pthread", "-o", "out/heavy_c"]], "out/heavy_c"),
     ("C Threads", "clang", [["clang", *CFLAGS, "-DTHREADS", "c/heavy.c", "../compiler/rt/par.c", "-pthread", "-o", "out/heavy_t"]], "out/heavy_t"),
 ]
@@ -37,7 +37,16 @@ def race(title, entries):
     for name, (t, out) in sorted(best.items(), key=lambda item: item[1][0]):
         print(f"{name:15} {t:.3f} s   Ergebnis {out}")
 
+VS = []
+for name in ("fib", "map", "objekte", "text"):
+    VS.append((name, [
+        ("Tachys", "go", [["go", "run", "..", f"vs/{name}.ty"]], f"vs/{name}"),
+        ("C++", "clang++", [["clang++", *CFLAGS, f"vs/{name}.cpp", "-o", f"out/{name}"]], f"out/{name}"),
+    ]))
+
 import os
 os.makedirs("out", exist_ok=True)
 race("saxpy, ein Kern", SAXPY)
 race("viel Rechnung pro Element", HEAVY)
+for name, entries in VS:
+    race(f"Tachys (sicher) gegen C++: {name}", entries)

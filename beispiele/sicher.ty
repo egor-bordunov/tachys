@@ -1,0 +1,50 @@
+// Was in C++ abstürzen oder still falsch laufen kann, bleibt hier gültig.
+package main
+
+import "fmt"
+import "math"
+
+struct Punkt {
+    int x
+}
+
+int* lokal() {
+    int v = 42
+    return &v          // v lebt weiter, solange der Zeiger lebt
+}
+
+Punkt* aus_array() {
+    Punkt[3] team
+    team[1].x = 7
+    return &team[1]
+}
+
+void main() {
+    int* a = lokal()
+    int* b = lokal()
+    *b = 1
+    Punkt* p = aus_array()
+    fmt.Println(*a, *b, p.x)
+
+    Punkt[] liste = {}
+    append(liste, {1})
+    Punkt* erster = &liste[0]
+    for (int i = 0; i < 1000; i++) {
+        append(liste, {i})
+    }
+    fmt.Println(erster.x, liste[1000].x)
+
+    int* n = new(int)
+    *n = 5
+    free(n)
+    fmt.Println(*n)    // kein use-after-free
+
+    int gross = 2147483647
+    gross++
+    int klein = gross
+    int minus = -1
+    fmt.Println(gross, klein / minus, klein % minus, 1 << 40)
+
+    float:64 riesig = 1000000000000.0
+    fmt.Println(int(riesig), int(math.NaN()), uint:8(float:64(-3.0)))
+}

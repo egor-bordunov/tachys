@@ -26,6 +26,7 @@ type Stmt struct {
 	Deref      bool   // *p = ...
 	Const      bool
 	Par        bool
+	Unsafe     bool
 	Cases      []*Case
 	Count      int    // Zahl der erwarteten Rückgabewerte
 	Reduce     string // par for ... reduce(+: name)
@@ -53,13 +54,14 @@ type Func struct {
 }
 
 func isType(s string) bool {
-	return s == "int" || s == "uint" || s == "float" || s == "bool" || s == "string" || s == "file" || s == "func" || s == "builder" || s == "reader" || s == "char"
+	return s == "int" || s == "uint" || s == "float" || s == "bool" || s == "string" || s == "file" || s == "func" || s == "chan" || s == "builder" || s == "reader" || s == "char"
 }
 
 type parser struct {
 	imports  map[string]bool
 	toks     []Token
 	pos      int
+	eofs     int
 	types    map[string]bool
 	alias    map[string]string
 	prog     *Program
@@ -75,6 +77,8 @@ func (p *parser) next() Token {
 	t := p.toks[p.pos]
 	if t.Kind != "EOF" {
 		p.pos++
+	} else if p.eofs++; p.eofs > 1000 { // keine Endlosschleife bei kaputtem Code
+		fail(t.Line, "unerwartetes Ende der Datei")
 	}
 	return t
 }
@@ -143,6 +147,14 @@ func (p *parser) expr(min int) *Expr {
 			p.expect(",")
 			left.Args = []*Expr{p.expr(1)}
 		}
+		p.expect(")")
+	case t.Text == "<-":
+		left = &Expr{Kind: "RECV", Args: []*Expr{p.expr(7)}, Line: t.Line}
+	case t.Text == "make" && p.peek().Text == "(" && p.toks[p.pos+1].Text == "chan":
+		p.next()
+		typ := p.base(p.next())
+		p.expect(",")
+		left = &Expr{Kind: "MAKECHAN", Text: typ, Args: []*Expr{p.expr(1)}, Line: t.Line}
 		p.expect(")")
 	case t.Text == "new" && p.peek().Text == "(":
 		p.next()
@@ -343,6 +355,11 @@ func (p *parser) simple() *Stmt {
 			s.Name = "_"
 			return p.unpack(s)
 		}
+		if p.peek().Text == "<-" {
+			p.next()
+			s.Kind, s.Value, s.Args = "SEND", p.expr(1), []*Expr{target}
+			return s
+		}
 		lvalue(s, target)
 		if p.peek().Text == "," {
 			s.Op = "="
@@ -371,6 +388,18 @@ func (p *parser) stmt() *Stmt {
 	t := p.peek()
 	s := &Stmt{Line: t.Line}
 	switch t.Text {
+	case "go":
+		p.next()
+		call := p.simple()
+		if call.Kind != "CALL" {
+			fail(t.Line, "nach go steht ein Funktionsaufruf")
+		}
+		s.Kind, s.Value = "GO", call.Value
+	case "<-": // Wert empfangen und wegwerfen
+		s.Kind, s.Value = "CALL", p.expr(1)
+	case "unsafe":
+		p.next()
+		s.Kind, s.Unsafe, s.Body = "BLOCK", true, p.block()
 	case "defer":
 		p.next()
 		call := p.simple()

@@ -1,0 +1,27 @@
+package main
+
+import "fmt"
+import "runtime"
+
+string[] muell(int n) {
+    string[] a = {}
+    for (int i = 0; i < n; i++) {
+        append(a, "wert" + fmt.Sprint(i))
+    }
+    return a
+}
+
+void main() {
+    runtime.GCOff()
+    int vorher = runtime.Collections()
+    for (int i = 0; i < 200; i++) {
+        string[] a = muell(1000)
+    }
+    fmt.Println("aus:", runtime.Collections() == vorher)
+
+    runtime.GCOn()
+    runtime.GCCollect()
+    fmt.Println("an:", runtime.Collections() > vorher)
+    runtime.SetThreads(2)
+    fmt.Println(runtime.NumCPU() > 0, runtime.MemoryUsed() > 0, runtime.TotalAlloc() >= runtime.MemoryUsed() / 2)
+}

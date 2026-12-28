@@ -1,0 +1,80 @@
+package main
+
+import "fmt"
+import "sync"
+
+struct Ergebnis {
+    int nummer
+    int primzahlen
+}
+
+bool prim(int n) {
+    if (n < 2) {
+        return false
+    }
+    for (int i = 2; i * i <= n; i++) {
+        if (n % i == 0) {
+            return false
+        }
+    }
+    return true
+}
+
+// Die Aufgaben sind unterschiedlich groß: wer fertig ist, holt sich die nächste.
+void zaehle(int nummer, chan Ergebnis raus) {
+    int k = 0
+    for (int i = nummer * 2000; i < (nummer + 1) * 2000; i++) {
+        if (prim(i)) {
+            k++
+        }
+    }
+    raus <- {nummer, k}
+}
+
+void erzeuge(chan int raus, int n) {
+    for (int i = 1; i <= n; i++) {
+        raus <- i
+    }
+    raus <- 0
+}
+
+void quadriere(chan int rein, chan string raus) {
+    int summe = 0
+    while (true) {
+        int v = <-rein
+        if (v == 0) {
+            break
+        }
+        summe += v * v
+    }
+    raus <- "Summe der Quadrate: " + fmt.Sprint(summe)
+}
+
+void melde(int i) {
+    string s = "x" + fmt.Sprint(i)
+}
+
+void main() {
+    chan Ergebnis c = make(chan Ergebnis, 4)   // viel kleiner als die Zahl der Aufgaben
+    for (int i = 0; i < 100; i++) {
+        go zaehle(i, c)
+    }
+    int summe = 0
+    for (int i = 0; i < 100; i++) {
+        Ergebnis e = <-c
+        summe += e.primzahlen
+    }
+    fmt.Println("Primzahlen bis 200000:", summe)
+
+    chan int zahlen = make(chan int, 1)
+    chan string fertig = make(chan string, 1)
+    go quadriere(zahlen, fertig)
+    go erzeuge(zahlen, 1000)
+    fmt.Println(<-fertig)
+
+    for (int i = 0; i < 20000; i++) {
+        go melde(i)
+    }
+    sync.Wait()
+    fmt.Println("alle fertig", len(c))
+}

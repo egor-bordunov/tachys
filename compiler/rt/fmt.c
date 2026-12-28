@@ -20,7 +20,13 @@ static void append(const char *s, size_t n) {
 }
 
 void fmt_str(const char *s) { append(s, strlen(s)); }
-void fmt_int(int v) { char t[16]; append(t, snprintf(t, sizeof t, "%d", v)); }
+void fmt_int(int v) {
+    char t[16], *p = t + sizeof t;
+    unsigned u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
+    do *--p = (char)('0' + u % 10); while (u /= 10);
+    if (v < 0) *--p = '-';
+    append(p, (size_t)(t + sizeof t - p));
+}
 void fmt_float(double v) { char t[32]; append(t, snprintf(t, sizeof t, "%g", v)); }
 void fmt_bool(int v) { fmt_str(v ? "true" : "false"); }
 

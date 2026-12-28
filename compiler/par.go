@@ -71,6 +71,8 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 	}
 	walk(s.Body, func(t *Stmt) {
 		switch t.Kind {
+		case "GO", "SEND":
+			fail(t.Line, "go und Channels gehen nicht in par for")
 		case "RETURN":
 			fail(t.Line, "return geht nicht in par for")
 		case "DECL":
@@ -125,6 +127,9 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 					}
 				}
 			}
+		}
+		if e.Kind == "RECV" || e.Kind == "CALL" && e.Text == "sync.Wait" {
+			fail(e.Line, "Channels und sync.Wait gehen nicht in par for")
 		}
 		if e.Kind == "CALL" && g.changesGlobals[e.Text] {
 			fail(e.Line, "%s ändert globale Variablen und geht nicht in par for", e.Text)
@@ -297,7 +302,7 @@ func (g *gen) parFor(s *Stmt) {
 		g.emit("store %s %s, ptr %s", llType[sum.typ], v, total)
 		g.emit("call void @tachys_unlock()")
 	}
-	fmt.Fprintf(&g.extra, "define internal void %s(i32 %%lo, i32 %%hi, ptr %%ctx) {\nentry:\n%s%s  ret void\n}\n\n", fn, g.allocas.String(), g.code.String())
+	fmt.Fprintf(&g.extra, "define internal void %s(i32 %%lo, i32 %%hi, ptr %%ctx) #0 {\nentry:\n%s%s  ret void\n}\n\n", fn, g.allocas.String(), g.code.String())
 
 	g.allocas.Reset()
 	g.code.Reset()

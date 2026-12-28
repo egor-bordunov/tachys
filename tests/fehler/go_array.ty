@@ -1,0 +1,7 @@
+// wäre geteilter Speicher
+package main
+void f(int[] a) {}
+void main() {
+    int[3] a
+    go f(a)
+}

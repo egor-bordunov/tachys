@@ -1,0 +1,6 @@
+// Deadlock
+package main
+void main() {
+    chan int c = make(chan int, 1)
+    int x = <-c
+}

@@ -1,0 +1,2 @@
+// sync: auf die mit "go" gestarteten Aufgaben warten.
+void Wait() = "tg_wait"

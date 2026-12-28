@@ -20,12 +20,40 @@ Neue Nutzer beginnen mit dem [Guide](docs/GUIDE.md).
 ## Compiler benutzen
 
 ```sh
-go run . programm.ty                 # ein Programm
-go run . main.ty helfer.ty           # mehrere Dateien, alle mit package main
-go run . -fast programm.ty           # ohne Grenzprüfung
-python3 tests/run.py                 # alle Tests
-./benchmarks/bench.sh                # Benchmarks
+go build                          # erzeugt ./tachys
+./tachys programm.ty              # baut das Programm "programm"
+./tachys run programm.ty          # baut und startet es
+./tachys run main.ty helfer.ty    # mehrere Dateien
+./tachys -fast programm.ty        # ohne Prüfungen
+python3 tests/run.py              # alle Tests
+python3 tests/fuzz.py             # Compiler mit kaputtem Code prüfen
+./benchmarks/bench.sh             # Benchmarks
 ```
+
+`go install` legt `tachys` in `$(go env GOPATH)/bin`. Liegt der Ordner im `PATH`,
+geht überall `tachys datei.ty`. `clang` und `bdw-gc` müssen installiert bleiben.
+
+## tachys.mod
+
+Einstellungen für ein Projekt. Die Datei liegt neben der ersten `.ty`-Datei oder darüber.
+
+```
+module meinprojekt
+gc = on               // off: nie aufräumen (schneller, aber Speicher wächst)
+gc.initial = 64MB     // Heap am Start, weniger Aufräumläufe
+gc.max = 2GB          // Obergrenze, danach Abbruch
+gc.threads = 4        // Threads des Collectors
+threads = 8           // Threads für par for
+checks = on           // off wie -fast
+```
+
+Größen: `B`, `KB`, `MB`, `GB`. Geänderte Werte gelten erst nach neuem Bauen.
+
+## runtime (im Programm)
+
+`import "runtime"`: `GCOff()`, `GCOn()`, `GCCollect()`, `SetMemoryLimit(bytes)`,
+`MemoryUsed()`, `HeapSize()`, `TotalAlloc()`, `Collections()`, `NumCPU()`, `SetThreads(n)`.
+Auch mit ausgeschaltetem Collector bleibt das Programm speichersicher.
 
 ## Sprachreferenz
 
@@ -272,8 +300,7 @@ Dazu gibt es `Reset`, `UnreadByte`, `ReadRune`, `Seek` und `ReaderLen`.
 
 Unbenutzte Strings räumt der Boehm-Collector weg. Installation:
 `brew install bdw-gc` (macOS) oder `apt install libgc-dev` (Linux).
-Ohne ihn läuft alles, aber Strings bleiben bis zum Programmende im Speicher.
-Arrays werden weiter am Blockende freigegeben, `new` braucht `free`.
+Er ist Pflicht und gibt Strings, Arrays, Maps und Objekte frei.
 
 ### Wachsende Arrays
 
@@ -412,6 +439,36 @@ Eingebunden wird ein Header mit `import`.
 Wo Go zwei Ergebnisse liefert, gibt es zwei Funktionen (`FrexpFrac`, `FrexpExp`,
 `ModfInt`, `ModfFrac`, `Lgamma`, `LgammaSign`). `Sincos` sind `Sin` und `Cos`.
 
+### go und Channels
+
+```
+void rechne(int n, chan int raus) {
+    raus <- n * n
+}
+
+chan int c = make(chan int, 10)   // 10 Plätze
+for (int i = 0; i < 100; i++) {
+    go rechne(i, c)
+}
+int summe = 0
+for (int i = 0; i < 100; i++) {
+    summe += <-c
+}
+sync.Wait()                       // import "sync": auf alle Aufgaben warten
+```
+
+Die Aufgaben liegen in einer Warteschlange. Es laufen so viele Threads wie Kerne
+(`threads` in `tachys.mod`), ein freier holt sich sofort die nächste. Wartet ein Thread
+an einem Channel, springt ein weiterer ein. Warten alle aufeinander, bricht das Programm
+mit „Deadlock“ ab.
+
+Damit keine Datenrennen entstehen, bekommen Aufgaben nur Kopien (Zahlen, `string`,
+enum, structs ohne Zeiger) und Channels, und sie dürfen keine globalen Variablen ändern.
+
+Anders als in Go: Jeder Channel hat mindestens 1 Platz, es gibt kein `close` und kein
+`select`, und eine wartende Aufgabe belegt einen ganzen Thread (also nicht Millionen
+wartende Aufgaben gleichzeitig starten).
+
 ### par for
 
 Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal).
@@ -421,12 +478,6 @@ Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal
 - Ein geändertes Array darf nur an der Stelle `[i]` gelesen werden.
 - `break` und `return` sind nicht erlaubt.
 - Ausgaben aus der Schleife haben keine feste Reihenfolge.
-
-## Was man wissen sollte
-
-- Die Grenzen bei `p[i]` und `s[i]` werden nicht geprüft.
-- Überlauf von `int` und Division durch 0 sind undefiniert.
-- Ohne `bdw-gc` werden neu erzeugte Strings (`+`, `Sprint`, `ReadLine`) nicht freigegeben.
 
 ## Noch nicht vorhanden
 

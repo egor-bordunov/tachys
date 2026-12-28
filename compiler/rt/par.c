@@ -8,6 +8,11 @@ typedef void (*body_fn)(int lo, int hi, void *ctx);
 typedef struct { atomic_long next; long hi, chunk; body_fn fn; void *ctx; } job;
 
 static _Thread_local int inside;
+#ifdef TACHYS_THREADS
+int tachys_threads = TACHYS_THREADS;
+#else
+int tachys_threads = 0; // 0: so viele wie Kerne
+#endif
 
 static void *worker(void *p) {
     job *j = p;
@@ -25,7 +30,7 @@ static void *worker(void *p) {
 void tachys_par(int lo, int hi, body_fn fn, void *ctx) {
     long n = (long)hi - lo;
     if (n <= 0) return;
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    long cores = tachys_threads > 0 ? tachys_threads : sysconf(_SC_NPROCESSORS_ONLN);
     if (cores > 64) cores = 64;
     // Bei wenigen Durchläufen kosten Threads mehr, als sie bringen.
     if (inside || cores < 2 || n < 1000) { fn(lo, hi, ctx); return; }

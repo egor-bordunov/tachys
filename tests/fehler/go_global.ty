@@ -1,0 +1,9 @@
+// ändert globale Variablen
+package main
+int g
+void f() {
+    g++
+}
+void main() {
+    go f()
+}

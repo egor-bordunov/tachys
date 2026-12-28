@@ -111,7 +111,15 @@ static int convert(int c, const int (*table)[2], int size) {
 }
 static char *mapcase(const char *s, const int (*table)[2], int size) {
     char *r = STR_ALLOC(strlen(s) * 2 + 1), *w = r;
+    int upper = table == upper_table;
     while (*s) {
+        unsigned char a = (unsigned char)*s;
+        if (a < 0x80) { // ASCII ohne Tabelle
+            if (upper ? a >= 'a' && a <= 'z' : a >= 'A' && a <= 'Z') a ^= 32;
+            *w++ = (char)a;
+            s++;
+            continue;
+        }
         int c, n = utf8_get(s, &c);
         if (c < 0) *w++ = *s;
         else w += utf8_put(w, convert(c, table, size));

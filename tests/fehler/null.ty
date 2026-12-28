@@ -1,0 +1,11 @@
+// null-Zeiger
+package main
+struct N {
+    int x
+    N* next
+}
+void main() {
+    N n
+    N* p = n.next
+    p.x = 1
+}

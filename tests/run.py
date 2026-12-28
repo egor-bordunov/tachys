@@ -23,7 +23,8 @@ for src in sorted(glob.glob("beispiele/*.ty")):
         continue
     out = subprocess.run([os.path.abspath(name)], input="17\n", capture_output=True, text=True, cwd=scratch).stdout
     for f in (name, name + ".ll"):
-        os.remove(f)
+        if os.path.exists(f):
+            os.remove(f)
     want = f"tests/{short}.out"
     if "--neu" in sys.argv:
         open(want, "w").write(out)

@@ -12,16 +12,31 @@ typedef struct { char *e; size_t cap, len, stride, ksize, vsize; int text; } map
 #define KEY(s) ((s) + 8)
 #define VALUE(s) ((s) + 16)
 
-static size_t hash(const map *m, const void *key) {
+static inline size_t hash(const map *m, const void *key) {
+    // Zahlen: fast unverändert, so liegen benachbarte Schlüssel auch nebeneinander.
+    if (!m->text && m->ksize == 4) {
+        unsigned v;
+        memcpy(&v, key, 4);
+        return v ^ (v >> 16);
+    }
+    if (!m->text && m->ksize == 8) {
+        unsigned long long v;
+        memcpy(&v, key, 8);
+        return v ^ (v >> 32) ^ (v >> 16);
+    }
     const unsigned char *p = m->text ? *(const unsigned char *const *)key : key;
-    size_t n = m->text ? strlen((const char *)p) : m->ksize;
     size_t h = 1469598103934665603u;
-    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211u;
+    if (m->text)
+        for (; *p; p++) h = (h ^ *p) * 1099511628211u;
+    else
+        for (size_t i = 0; i < m->ksize; i++) h = (h ^ p[i]) * 1099511628211u;
     return h;
 }
 
-static int same(const map *m, const void *a, const void *b) {
+static inline int same(const map *m, const void *a, const void *b) {
     if (m->text) return !strcmp(*(char *const *)a, *(char *const *)b);
+    if (m->ksize == 4) return !memcmp(a, b, 4);
+    if (m->ksize == 8) return !memcmp(a, b, 8);
     return !memcmp(a, b, m->ksize);
 }
 

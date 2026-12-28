@@ -1,0 +1,15 @@
+// runtime: den Garbage Collector und die Threads im Programm steuern.
+// Feste Einstellungen für ein Projekt stehen besser in tachys.mod.
+
+void GCOff() = "rt_gcoff"
+void GCOn() = "rt_gcon"
+void GCCollect() = "rt_collect"
+void SetMemoryLimit(int:64 bytes) = "rt_limit"
+
+int:64 MemoryUsed() = "rt_used"
+int:64 HeapSize() = "rt_heap"
+int:64 TotalAlloc() = "rt_total"
+int Collections() = "rt_collections"
+
+int NumCPU() = "rt_numcpu"
+void SetThreads(int n) = "rt_setthreads"

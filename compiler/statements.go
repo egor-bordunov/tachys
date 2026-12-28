@@ -16,6 +16,13 @@ func (p *parser) base(t Token) string {
 	if t.Text == "func" {
 		return p.funcType()
 	}
+	if t.Text == "chan" {
+		elem := p.simpleType()
+		if isChan(elem) || isFunc(elem) || isMap(elem) {
+			fail(t.Line, "%s geht nicht durch einen Channel", elem)
+		}
+		return "chan:" + elem
+	}
 	if t.Text == "int" && p.peek().Text == ":" {
 		p.next()
 		n := p.next()
@@ -188,11 +195,7 @@ func (g *gen) convert(e *Expr) (string, string) {
 		}
 		return to, g.op("%s %s %s to %s", op, llType[from], v, llType[to])
 	case isFloat(from) && b > 0:
-		op := "fptosi"
-		if isUint(to) || to == "char" {
-			op = "fptoui"
-		}
-		return to, g.op("%s %s %s to %s", op, llType[from], v, llType[to])
+		return to, g.saturate(from, to, v)
 	case a == 0 || b == 0:
 		fail(e.Line, "%s kann %s nicht umwandeln", to, from)
 	case a == b:
@@ -276,7 +279,7 @@ func (g *gen) writers(funcs []*Func) map[string]bool {
 						}
 					}
 				}
-				if e.Kind == "CALL" && out[e.Text] {
+				if (e.Kind == "CALL" || e.Kind == "IDENT") && out[e.Text] {
 					writes = true
 				}
 			})

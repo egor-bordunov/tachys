@@ -1,0 +1,32 @@
+package main
+
+import "fmt"
+
+struct Knoten {
+    Knoten* links
+    Knoten* rechts
+}
+
+Knoten* baum(int tiefe) {
+    Knoten* k = new(Knoten)
+    if (tiefe > 0) {
+        k.links = baum(tiefe - 1)
+        k.rechts = baum(tiefe - 1)
+    }
+    return k
+}
+
+int zaehle(Knoten* k) {
+    if (k == null) {
+        return 0
+    }
+    return 1 + zaehle(k.links) + zaehle(k.rechts)
+}
+
+void main() {
+    int summe = 0
+    for (int i = 0; i < 100; i++) {
+        summe += zaehle(baum(16))
+    }
+    fmt.Println(summe)
+}

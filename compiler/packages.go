@@ -43,13 +43,22 @@ func (l *loader) file(path, pkg string) ([]Token, error) {
 	if name == "" {
 		name = "main"
 	}
+	at := func(k int) Token {
+		if k < len(toks) {
+			return toks[k]
+		}
+		return toks[len(toks)-1] // EOF
+	}
 	skip()
-	if toks[i].Text != "package" || toks[i+1].Text != name {
+	if at(i).Text != "package" || at(i+1).Text != name {
 		return nil, fmt.Errorf("%s: die Datei muss mit package %s beginnen", path, name)
 	}
 	i += 2
 	for skip(); toks[i].Text == "import"; skip() {
-		imp := toks[i+1]
+		imp := at(i + 1)
+		if imp.Kind != "STRING" || len(imp.Text) < 3 {
+			return nil, fmt.Errorf("%s: nach import kommt ein Name in Anführungszeichen", path)
+		}
 		if headers[strings.Trim(imp.Text, `"`)] {
 			l.imports = append(l.imports, toks[i], imp, Token{"END", "", imp.Line})
 		} else if err := l.load(strings.Trim(imp.Text, `"`)); err != nil {
@@ -57,7 +66,7 @@ func (l *loader) file(path, pkg string) ([]Token, error) {
 		}
 		i += 2
 	}
-	rest := append([]Token{}, toks[i:len(toks)-1]...)
+	rest := append([]Token{}, toks[min(i, len(toks)-1):len(toks)-1]...)
 	return append(rest, Token{"END", "", toks[len(toks)-1].Line}), nil
 }
 

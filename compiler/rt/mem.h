@@ -11,12 +11,13 @@
 #define RAW_ALLOC(n) GC_malloc(n)
 #define RAW_ATOMIC(n) GC_malloc_atomic(n)
 #define RAW_REALLOC(p, n) GC_realloc(p, n)
-#define RAW_FREE(p) GC_free(p)
+// Nichts wird von Hand freigegeben: so kann kein Zeiger ins Leere zeigen.
+#define RAW_FREE(p) ((void)(p))
 #else
 #define RAW_ALLOC(n) calloc(1, n)
 #define RAW_ATOMIC(n) malloc(n)
 #define RAW_REALLOC(p, n) realloc(p, n)
-#define RAW_FREE(p) free(p)
+#define RAW_FREE(p) ((void)(p))
 #endif
 
 static inline void *checked(void *p) {
