@@ -1,0 +1,128 @@
+package main
+
+import "fmt"
+import "strings"
+import "sync"
+
+void erzeuge(chan int raus, int von, int bis) {
+    for (int i = von; i < bis; i++) {
+        raus <- i
+    }
+}
+
+void arbeiter(chan string zeilen, chan map[string]int raus) {
+    map[string]int m = {}
+    for (z := range zeilen) {
+        string[] w = strings.Fields(z)
+        for (v := range w) {
+            m[v]++
+        }
+    }
+    raus <- m
+    m["danach"] = 999     // der Empfänger hat eine Kopie
+}
+
+void quadrate(chan int[] raus) {
+    int[] a = {1, 4, 9}
+    raus <- a
+    a[0] = 100
+}
+
+void zwei(chan int a, chan string b) {
+    for (int i = 0; i < 50; i++) {
+        a <- i
+        b <- "x"
+    }
+    close(a)
+    close(b)
+}
+
+void main() {
+    // ungepuffert: Sender und Empfänger treffen sich
+    chan int c = make(chan int)
+    go erzeuge(c, 0, 1000)
+    go erzeuge(c, 1000, 2000)
+    int summe = 0
+    for (int i = 0; i < 2000; i++) {
+        summe += <-c
+    }
+    fmt.Println("Summe:", summe)
+
+    // Wortzähler: close und range, maps durch Channels
+    chan string zeilen = make(chan string, 8)
+    chan map[string]int teile = make(chan map[string]int)
+    for (int i = 0; i < 4; i++) {
+        go arbeiter(zeilen, teile)
+    }
+    for (int i = 0; i < 1000; i++) {
+        zeilen <- "der hund und die katze und der vogel"
+    }
+    close(zeilen)
+    map[string]int gesamt = {}
+    for (int i = 0; i < 4; i++) {
+        map[string]int teil = <-teile
+        string[] worte = keys(teil)
+        for (w := range worte) {
+            gesamt[w] += teil[w]
+        }
+    }
+    fmt.Println(gesamt["der"], gesamt["und"], gesamt["katze"], has(gesamt, "danach"))
+
+    // v, ok und geschlossene Channels
+    chan int g = make(chan int, 2)
+    g <- 7
+    fmt.Println(len(g), cap(g))
+    close(g)
+    int v, bool ok = <-g
+    fmt.Println(v, ok)
+    v, ok = <-g
+    fmt.Println(v, ok, <-g)
+
+    chan int[] q = make(chan int[])
+    go quadrate(q)
+    int[] a = <-q
+    sync.Wait()
+    fmt.Println(a[0], a[2], len(a))
+
+    // select
+    chan int x = make(chan int)
+    chan string y = make(chan string)
+    go zwei(x, y)
+    int zahlen = 0
+    int texte = 0
+    bool xAuf = true
+    bool yAuf = true
+    while (xAuf || yAuf) {
+        select {
+        case n, offen := <-x:
+            if (offen) {
+                zahlen += n
+            } else {
+                xAuf = false
+                x = make(chan int)    // nie mehr bereit
+            }
+        case s, offen := <-y:
+            if (!offen) {
+                yAuf = false
+                y = make(chan string)
+                break
+            }
+            texte += len(s)
+        }
+    }
+    fmt.Println(zahlen, texte)
+
+    chan int voll = make(chan int, 1)
+    for (int i = 0; i < 3; i++) {
+        select {
+        case voll <- i:
+            fmt.Println("gesendet", i)
+        default:
+            fmt.Println("voll bei", i)
+        }
+    }
+    select {
+    case <-voll:
+        fmt.Println("geleert")
+    }
+}

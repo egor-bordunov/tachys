@@ -16,7 +16,7 @@ type Token struct {
 var keywords = map[string]bool{
 	"package": true, "import": true, "const": true, "par": true,
 	"if": true, "else": true, "for": true, "while": true, "break": true, "continue": true, "return": true,
-	"true": true, "false": true, "map": true, "file": true, "void": true, "go": true, "chan": true, "switch": true, "case": true, "default": true, "struct": true, "enum": true, "typedef": true,
+	"true": true, "false": true, "map": true, "file": true, "void": true, "go": true, "chan": true, "select": true, "switch": true, "case": true, "default": true, "struct": true, "enum": true, "typedef": true,
 	"int": true, "uint": true, "float": true, "bool": true, "char": true, "string": true,
 }
 

@@ -18,10 +18,10 @@ func (p *parser) base(t Token) string {
 	}
 	if t.Text == "chan" {
 		elem := p.simpleType()
-		if isChan(elem) || isFunc(elem) || isMap(elem) {
+		if isChan(elem) || isFunc(elem) {
 			fail(t.Line, "%s geht nicht durch einen Channel", elem)
 		}
-		return "chan:" + elem
+		return "chan:" + elem + ";" // ";" damit chan int[] nicht wie ein Array aussieht
 	}
 	if t.Text == "int" && p.peek().Text == ":" {
 		p.next()
@@ -67,7 +67,9 @@ func (p *parser) global() bool {
 }
 
 type Case struct {
-	Values []*Expr // leer bei default
+	Values []*Expr // switch: die Werte; select: Channel und ggf. Sendewert. Leer bei default
+	Value  string  // select: Name für den empfangenen Wert
+	Ok     string  // select: Name für "war offen"
 	Body   []*Stmt
 	Line   int
 }
@@ -210,7 +212,7 @@ func (g *gen) declareGlobals(list []*Stmt) {
 	g.global = map[string]variable{}
 	g.scopes = []map[string]variable{g.global}
 	for _, s := range list {
-		if s.Kind != "DECL" || s.Size != nil || isRef(s.Type) || isPointer(s.Type) || strings.HasSuffix(s.Type, "]") || strings.HasSuffix(s.Type, "[]") || g.structs[s.Type] != nil {
+		if s.Kind != "DECL" || s.Size != nil || isRef(s.Type) || isChan(s.Type) || isPointer(s.Type) || strings.HasSuffix(s.Type, "]") || strings.HasSuffix(s.Type, "[]") || g.structs[s.Type] != nil {
 			fail(s.Line, "global gehen nur einfache Werte wie int, float, string oder enum")
 		}
 		if _, ok := g.global[s.Name]; ok {

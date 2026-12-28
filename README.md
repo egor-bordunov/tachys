@@ -465,9 +465,28 @@ mit „Deadlock“ ab.
 Damit keine Datenrennen entstehen, bekommen Aufgaben nur Kopien (Zahlen, `string`,
 enum, structs ohne Zeiger) und Channels, und sie dürfen keine globalen Variablen ändern.
 
-Anders als in Go: Jeder Channel hat mindestens 1 Platz, es gibt kein `close` und kein
-`select`, und eine wartende Aufgabe belegt einen ganzen Thread (also nicht Millionen
-wartende Aufgaben gleichzeitig starten).
+**Channels wie in Go:**
+
+```
+chan int c = make(chan int)        // ohne Puffer: Sender und Empfänger treffen sich
+chan int p = make(chan int, 8)     // 8 Plätze, len(p) und cap(p)
+close(p)
+for (v := range p) { }             // bis geschlossen und leer
+int v, bool ok = <-p               // ok = false: geschlossen
+select {
+case v := <-c:
+    fmt.Println(v)
+case p <- 1:
+default:
+    fmt.Println("nichts bereit")
+}
+```
+
+`v, ok := <-c` geht auch im `case`. Arrays und maps werden als **Kopie** verschickt
+(`chan int[]`, `chan map[string]int`). Zeiger gehen nicht durch Channels.
+
+Noch anders als in Go: keine reinen Sende- oder Empfangs-Typen (`<-chan`), und eine
+wartende Aufgabe belegt einen ganzen Thread.
 
 ### par for
 

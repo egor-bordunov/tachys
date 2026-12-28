@@ -71,7 +71,7 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 	}
 	walk(s.Body, func(t *Stmt) {
 		switch t.Kind {
-		case "GO", "SEND":
+		case "GO", "SEND", "SELECT", "RECV2":
 			fail(t.Line, "go und Channels gehen nicht in par for")
 		case "RETURN":
 			fail(t.Line, "return geht nicht in par for")
@@ -128,7 +128,7 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 				}
 			}
 		}
-		if e.Kind == "RECV" || e.Kind == "CALL" && e.Text == "sync.Wait" {
+		if e.Kind == "RECV" || e.Kind == "CALL" && (e.Text == "sync.Wait" || e.Text == "close" && g.funcs["close"] == nil) {
 			fail(e.Line, "Channels und sync.Wait gehen nicht in par for")
 		}
 		if e.Kind == "CALL" && g.changesGlobals[e.Text] {

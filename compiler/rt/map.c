@@ -118,3 +118,12 @@ void *map_keys(const map *m, int *len) {
     *len = (int)m->len;
     return out;
 }
+
+// Eigene Kopie, z. B. um eine map durch einen Channel zu schicken.
+map *map_clone(const map *m) {
+    map *c = ALLOC(sizeof *c);
+    *c = *m;
+    c->e = ALLOC(m->cap * m->stride);
+    memcpy(c->e, m->e, m->cap * m->stride);
+    return c;
+}

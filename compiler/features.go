@@ -135,7 +135,22 @@ func (p *parser) unpack(first *Stmt) *Stmt {
 	p.expect("=")
 	tmp := p.hidden()
 	all := &Stmt{Kind: "MULTI", Line: first.Line}
-	all.Body = []*Stmt{{Kind: "DECL", Name: tmp, Value: p.expr(1), Line: first.Line, Count: len(targets)}}
+	value := p.expr(1)
+	if value.Kind == "RECV" { // v, ok = <-c
+		if len(targets) != 2 {
+			fail(first.Line, "links von <-c stehen höchstens zwei Namen: Wert und ok")
+		}
+		tmpOk := p.hidden()
+		all.Body = []*Stmt{{Kind: "RECV2", Name: tmp, Reduce: tmpOk, Value: value, Line: first.Line}}
+		for i, s := range targets {
+			if s.Name != "_" {
+				s.Value = &Expr{Kind: "IDENT", Text: []string{tmp, tmpOk}[i], Line: s.Line}
+				all.Body = append(all.Body, s)
+			}
+		}
+		return all
+	}
+	all.Body = []*Stmt{{Kind: "DECL", Name: tmp, Value: value, Line: first.Line, Count: len(targets)}}
 	for i, s := range targets {
 		if s.Name == "_" {
 			continue
@@ -177,6 +192,8 @@ func (p *parser) rangeLoop(s *Stmt) {
 	s.Value = &Expr{Kind: "BINARY", Text: "<", Args: []*Expr{id(index), {Kind: "CALL", Text: "len", Args: []*Expr{id(list.Text)}, Line: s.Line}}, Line: s.Line}
 	s.Post = &Stmt{Kind: "ASSIGN", Name: index, Op: "++", Line: s.Line}
 	s.Body = p.block()
+	// Ist es ein Channel, nimmt der Codegenerator diese Angaben.
+	s.RangeList, s.RangeValue, s.RangeIndex, s.Else = list.Text, value, first.Text != value, s.Body
 	if value != "_" {
 		element := &Stmt{Kind: "DECL", Name: value, Value: &Expr{Kind: "INDEX", Text: list.Text, Args: []*Expr{id(index)}, Line: s.Line}, Line: s.Line}
 		s.Body = append([]*Stmt{element}, s.Body...)

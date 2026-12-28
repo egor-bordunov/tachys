@@ -75,6 +75,13 @@ func (g *gen) declareMap(s *Stmt) variable {
 		text = 1
 	}
 	var m variable
+	if s.Value != nil && s.Value.Kind == "RECV" {
+		t, v := g.value(s.Value)
+		if t != s.Type {
+			fail(s.Line, "%s ist %s, der Channel liefert %s", s.Name, s.Type, t)
+		}
+		return variable{typ: t, ptr: v, constant: s.Const}
+	}
 	if s.Value != nil && s.Value.Kind == "CALL" {
 		fail(s.Line, `eine map beginnt mit {} oder {"a": 1}`)
 	}

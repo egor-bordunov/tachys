@@ -110,3 +110,9 @@ void tachys_trap(const char *message, const char *file, int line) {
     fprintf(stderr, "Absturz in %s, Zeile %d: %s\n", file, line, message);
     exit(1);
 }
+
+void *tachys_clone(const void *p, size_t n, int atomic) {
+    void *copy = atomic ? STR_ALLOC(n) : ALLOC(n);
+    if (n) memcpy(copy, p, n);
+    return copy;
+}

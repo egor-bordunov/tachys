@@ -26,6 +26,9 @@ type Stmt struct {
 	Deref      bool   // *p = ...
 	Const      bool
 	Par        bool
+	RangeList  string // for (v := range name)
+	RangeValue string
+	RangeIndex bool
 	Unsafe     bool
 	Cases      []*Case
 	Count      int    // Zahl der erwarteten Rückgabewerte
@@ -153,8 +156,11 @@ func (p *parser) expr(min int) *Expr {
 	case t.Text == "make" && p.peek().Text == "(" && p.toks[p.pos+1].Text == "chan":
 		p.next()
 		typ := p.base(p.next())
-		p.expect(",")
-		left = &Expr{Kind: "MAKECHAN", Text: typ, Args: []*Expr{p.expr(1)}, Line: t.Line}
+		left = &Expr{Kind: "MAKECHAN", Text: typ, Line: t.Line}
+		if p.peek().Text == "," {
+			p.next()
+			left.Args = []*Expr{p.expr(1)}
+		}
 		p.expect(")")
 	case t.Text == "new" && p.peek().Text == "(":
 		p.next()
@@ -388,6 +394,9 @@ func (p *parser) stmt() *Stmt {
 	t := p.peek()
 	s := &Stmt{Line: t.Line}
 	switch t.Text {
+	case "select":
+		p.next()
+		p.selectStmt(s)
 	case "go":
 		p.next()
 		call := p.simple()

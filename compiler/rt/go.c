@@ -113,49 +113,158 @@ void tg_wait(void) {
     pthread_mutex_unlock(&lock);
 }
 
+// Wie in Go: Jeder Channel hat eine Schlange wartender Sender und Empfänger.
+// Passt ein Partner, wird der Wert direkt übergeben. Alles unter einem lock.
+typedef struct waiter waiter;
+typedef struct { int done, chosen, ok; pthread_cond_t cond; } sleeper;
+struct waiter { sleeper *owner; void *value; int index; waiter *prev, *next; };
+typedef struct { waiter *first, *last; } queue;
 typedef struct {
     char *data;
     size_t size, cap, len, head;
-    pthread_cond_t filled, freed;
+    int closed;
+    queue receivers, senders;
 } channel;
+typedef struct { channel *c; void *value; int send; } select_case;
 
-channel *chan_new(long long size, int cap) {
-    if (cap < 1) die("ein Channel braucht mindestens 1 Platz");
-    channel *c = ALLOC(sizeof *c);
-    c->size = size;
-    c->cap = cap;
-    c->len = c->head = 0;
-    c->data = ALLOC((size_t)cap * size);
-    pthread_cond_init(&c->filled, 0);
-    pthread_cond_init(&c->freed, 0);
-    return c;
+static void push(queue *q, waiter *w) {
+    w->next = 0;
+    w->prev = q->last;
+    if (q->last) q->last->next = w;
+    else q->first = w;
+    q->last = w;
+}
+static void drop(queue *q, waiter *w) {
+    if (w->prev) w->prev->next = w->next;
+    else if (q->first == w) q->first = w->next;
+    else return; // schon entfernt
+    if (w->next) w->next->prev = w->prev;
+    else q->last = w->prev;
+    w->prev = w->next = 0;
+}
+// Erster Wartender, der noch nicht von jemand anderem bedient wurde.
+static waiter *partner(queue *q) {
+    for (waiter *w = q->first; w; w = w->next)
+        if (!w->owner->done) {
+            drop(q, w);
+            return w;
+        }
+    return 0;
+}
+static void wake(waiter *w, int ok) {
+    w->owner->done = 1;
+    w->owner->chosen = w->index;
+    w->owner->ok = ok;
+    progress++;
+    pthread_cond_signal(&w->owner->cond);
 }
 
-void chan_send(channel *c, const void *value) {
-    pthread_mutex_lock(&lock);
-    while (c->len == c->cap) block(&c->freed);
+static int try_send(channel *c, const void *value) {
+    if (c->closed) die("senden auf einen geschlossenen Channel");
+    waiter *w = partner(&c->receivers);
+    if (w) {
+        memcpy(w->value, value, c->size);
+        wake(w, 1);
+        return 1;
+    }
+    if (c->len == c->cap) return 0;
     memcpy(c->data + (c->head + c->len) % c->cap * c->size, value, c->size);
     c->len++;
     progress++;
-    pthread_cond_signal(&c->filled);
-    pthread_mutex_unlock(&lock);
+    return 1;
+}
+// ok = 0 heißt: geschlossen und leer. value behält dann seinen Startwert.
+static int try_recv(channel *c, void *value, int *ok) {
+    *ok = 1;
+    if (c->len) {
+        memcpy(value, c->data + c->head * c->size, c->size);
+        memset(c->data + c->head * c->size, 0, c->size);
+        c->head = (c->head + 1) % c->cap;
+        c->len--;
+        waiter *w = partner(&c->senders); // Platz frei: nächster Sender rückt nach
+        if (w) {
+            memcpy(c->data + (c->head + c->len) % c->cap * c->size, w->value, c->size);
+            c->len++;
+            wake(w, 1);
+        }
+        progress++;
+        return 1;
+    }
+    waiter *w = partner(&c->senders); // ohne Puffer: direkt vom Sender
+    if (w) {
+        memcpy(value, w->value, c->size);
+        wake(w, 1);
+        return 1;
+    }
+    *ok = 0;
+    return c->closed;
 }
 
-void chan_recv(channel *c, void *value) {
+// Führt genau einen der Fälle aus und liefert seine Nummer, -1 für default.
+int chan_select(select_case *cases, int n, int has_default, int *ok) {
+    static unsigned turn;
     pthread_mutex_lock(&lock);
-    while (c->len == 0) block(&c->filled);
-    memcpy(value, c->data + c->head * c->size, c->size);
-    memset(c->data + c->head * c->size, 0, c->size);
-    c->head = (c->head + 1) % c->cap;
-    c->len--;
-    progress++;
-    pthread_cond_signal(&c->freed);
+    unsigned start = turn++;
+    *ok = 1;
+    for (int k = 0; k < n; k++) { // nicht immer beim ersten Fall beginnen
+        int i = (int)((start + (unsigned)k) % (unsigned)n);
+        select_case *s = &cases[i];
+        if (s->send ? try_send(s->c, s->value) : try_recv(s->c, s->value, ok)) {
+            pthread_mutex_unlock(&lock);
+            return i;
+        }
+    }
+    if (has_default) {
+        pthread_mutex_unlock(&lock);
+        return -1;
+    }
+    sleeper self = {0, 0, 1, PTHREAD_COND_INITIALIZER};
+    waiter nodes[n > 0 ? n : 1];
+    for (int i = 0; i < n; i++) {
+        nodes[i] = (waiter){&self, cases[i].value, i, 0, 0};
+        push(cases[i].send ? &cases[i].c->senders : &cases[i].c->receivers, &nodes[i]);
+    }
+    while (!self.done) block(&self.cond);
+    for (int i = 0; i < n; i++) drop(cases[i].send ? &cases[i].c->senders : &cases[i].c->receivers, &nodes[i]);
+    pthread_cond_destroy(&self.cond);
+    if (cases[self.chosen].send && !self.ok) die("senden auf einen geschlossenen Channel");
+    *ok = self.ok;
     pthread_mutex_unlock(&lock);
+    return self.chosen;
 }
 
+channel *chan_new(long long size, int cap) {
+    if (cap < 0) die("die Größe eines Channels darf nicht negativ sein");
+    channel *c = ALLOC(sizeof *c);
+    c->size = size;
+    c->cap = cap;
+    c->data = ALLOC((size_t)cap * size);
+    return c;
+}
+void chan_send(channel *c, void *value) {
+    select_case s = {c, value, 1};
+    int ok;
+    chan_select(&s, 1, 0, &ok);
+}
+int chan_recv(channel *c, void *value) {
+    select_case s = {c, value, 0};
+    int ok;
+    chan_select(&s, 1, 0, &ok);
+    return ok;
+}
+void chan_close(channel *c) {
+    pthread_mutex_lock(&lock);
+    if (c->closed) die("Channel ist schon geschlossen");
+    c->closed = 1;
+    progress++;
+    for (waiter *w; (w = partner(&c->receivers));) wake(w, 0);
+    for (waiter *w; (w = partner(&c->senders));) wake(w, 0);
+    pthread_mutex_unlock(&lock);
+}
 int chan_len(channel *c) {
     pthread_mutex_lock(&lock);
     int n = (int)c->len;
     pthread_mutex_unlock(&lock);
     return n;
 }
+int chan_cap(channel *c) { return (int)c->cap; }

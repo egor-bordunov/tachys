@@ -1,0 +1,5 @@
+// ohne Zeiger
+package main
+void main() {
+    chan int* c = make(chan int*)
+}

@@ -1,0 +1,7 @@
+// senden auf einen geschlossenen Channel
+package main
+void main() {
+    chan int c = make(chan int, 1)
+    close(c)
+    c <- 1
+}
