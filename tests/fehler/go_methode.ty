@@ -1,0 +1,16 @@
+// ändert globale Variablen
+package main
+int zahl
+struct S {
+    int a
+}
+void (S s) zaehle() {
+    zahl++
+}
+void arbeit() {
+    S s
+    s.zaehle()
+}
+void main() {
+    go arbeit()
+}

@@ -1,0 +1,13 @@
+// liest zahl, das sich ändern kann
+package main
+int zahl
+int hole() {
+    return zahl
+}
+void arbeit() {
+    int x = hole()
+}
+void main() {
+    go arbeit()
+    zahl++
+}

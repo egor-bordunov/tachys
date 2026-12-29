@@ -42,6 +42,7 @@ type gen struct {
 	global                 map[string]variable
 	changesGlobals         map[string]bool
 	usesChannels           map[string]bool
+	racy                   map[string]string
 	structs                map[string]*StructDef
 	enums                  map[string]bool
 	values                 map[string]enumValue
@@ -1060,6 +1061,7 @@ func Generate(prog *Program) (ir string, err error) {
 	g.declareGlobals(prog.Globals)
 	g.changesGlobals = g.writers(funcs)
 	g.usesChannels = channelUsers(funcs)
+	g.racy = g.racyReads(funcs)
 	var out strings.Builder
 	for _, f := range funcs {
 		out.WriteString(g.function(f))

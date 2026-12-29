@@ -466,6 +466,8 @@ mit „Deadlock“ ab.
 
 Damit keine Datenrennen entstehen, bekommen Aufgaben nur Kopien (Zahlen, `string`,
 enum, structs ohne Zeiger) und Channels, und sie dürfen keine globalen Variablen ändern.
+Lesen dürfen sie nur `const` und globale Variablen, die nirgends im Programm geändert
+werden, auch nicht über Funktionen, die sie aufrufen.
 
 **Channels wie in Go:**
 

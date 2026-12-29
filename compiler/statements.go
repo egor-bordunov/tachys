@@ -281,9 +281,11 @@ func (g *gen) writers(funcs []*Func) map[string]bool {
 						}
 					}
 				}
-				if (e.Kind == "CALL" || e.Kind == "IDENT") && out[e.Text] {
-					writes = true
-				}
+				calls(e, funcs, func(name string) {
+					if out[name] {
+						writes = true
+					}
+				})
 			})
 			if writes && !out[f.Name] {
 				out[f.Name], changed = true, true

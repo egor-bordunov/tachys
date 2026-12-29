@@ -1,0 +1,25 @@
+// Aufgaben dürfen Konstanten und nie geänderte globale Variablen lesen.
+package main
+
+import "fmt"
+import "sync"
+
+const int FAKTOR = 3
+string name = "Tachys"    // wird nirgends geändert
+int summe                 // ändert nur main
+
+void arbeit(int i, chan int raus) {
+    raus <- i * FAKTOR + len(name)
+}
+
+void main() {
+    chan int c = make(chan int, 10)
+    for (int i = 0; i < 10; i++) {
+        go arbeit(i, c)
+    }
+    for (int i = 0; i < 10; i++) {
+        summe += <-c
+    }
+    sync.Wait()
+    fmt.Println(summe)
+}

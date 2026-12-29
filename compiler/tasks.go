@@ -369,6 +369,8 @@ func (g *gen) spawn(s *Stmt) {
 		fail(s.Line, "%s braucht %d Werte", e.Text, len(f.Params))
 	case g.changesGlobals[e.Text]:
 		fail(s.Line, "%s ändert globale Variablen und darf nicht mit go laufen", e.Text)
+	case g.racy[e.Text] != "":
+		fail(s.Line, "%s liest %s, das sich ändern kann (Datenrennen): übergib den Wert oder nimm const", e.Text, g.racy[e.Text])
 	}
 	var types, values []string
 	for i, a := range e.Args {
@@ -430,6 +432,77 @@ func channelUsers(funcs []*Func) map[string]bool {
 			})
 			if uses && !out[f.Name] {
 				out[f.Name], changed = true, true
+			}
+		}
+	}
+	return out
+}
+
+// calls meldet jede Funktion, die e aufrufen (oder als Wert weitergeben) könnte.
+func calls(e *Expr, funcs []*Func, use func(name string)) {
+	switch e.Kind {
+	case "CALL", "IDENT":
+		use(e.Text)
+	case "METHOD": // der Typ steht hier noch nicht fest: alle Methoden dieses Namens
+		for _, f := range funcs {
+			if strings.HasSuffix(f.Name, "."+e.Text) {
+				use(f.Name)
+			}
+		}
+	}
+}
+
+// racyReads liefert je Funktion eine globale Variable, die sie (auch über andere
+// Funktionen) liest und die irgendwo im Programm geändert wird. Solche Funktionen
+// dürfen nicht mit go laufen, sonst läse eine Aufgabe, während jemand schreibt.
+func (g *gen) racyReads(funcs []*Func) map[string]string {
+	// Parameter verdecken eine globale Variable in der ganzen Funktion. Lokale
+	// Variablen zählen absichtlich nicht: davor könnte die globale gemeint sein.
+	shadowed := func(f *Func, name string) bool {
+		for _, p := range f.Params {
+			if p.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	changed := map[string]bool{}
+	for _, f := range funcs {
+		mark := func(name string) {
+			if v, ok := g.global[name]; ok && !v.constant && !shadowed(f, name) {
+				changed[name] = true
+			}
+		}
+		walk(f.Body, func(s *Stmt) {
+			if s.Kind == "ASSIGN" {
+				mark(s.Name)
+			}
+		}, func(e *Expr) {
+			if e.Kind == "UNARY" && e.Text == "&" { // über den Zeiger änderbar
+				mark(root(e.Args[0]))
+			}
+		})
+	}
+	out := map[string]string{}
+	for again := true; again; {
+		again = false
+		for _, f := range funcs {
+			if out[f.Name] != "" {
+				continue
+			}
+			found := ""
+			walk(f.Body, func(*Stmt) {}, func(e *Expr) {
+				if (e.Kind == "IDENT" || e.Kind == "INDEX") && changed[e.Text] && !shadowed(f, e.Text) {
+					found = e.Text
+				}
+				calls(e, funcs, func(name string) {
+					if out[name] != "" {
+						found = out[name]
+					}
+				})
+			})
+			if found != "" {
+				out[f.Name], again = found, true
 			}
 		}
 	}

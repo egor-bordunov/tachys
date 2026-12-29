@@ -1,0 +1,11 @@
+// liest zahl, das sich ändern kann
+package main
+int zahl
+void arbeit() {
+    int x = zahl
+}
+void main() {
+    int* p = &zahl
+    go arbeit()
+    *p = 2
+}

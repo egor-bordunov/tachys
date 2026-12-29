@@ -1,0 +1,10 @@
+// liest status, das sich ändern kann
+package main
+string status = "start"
+void arbeit() {
+    string s = status
+}
+void main() {
+    go arbeit()
+    status = "fertig"
+}
