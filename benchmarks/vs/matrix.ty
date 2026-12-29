@@ -1,0 +1,25 @@
+package main
+import "fmt"
+void main() {
+    int n = 600
+    float:64[n * n] a
+    float:64[n * n] b
+    float:64[n * n] c
+    for (int i = 0; i < n * n; i++) {
+        a[i] = float:64(i % 7)
+        b[i] = float:64(i % 5)
+    }
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < n; k++) {
+            float:64 v = a[i * n + k]
+            for (int j = 0; j < n; j++) {
+                c[i * n + j] += v * b[k * n + j]
+            }
+        }
+    }
+    float:64 s = 0.0
+    for (int i = 0; i < n * n; i++) {
+        s += c[i]
+    }
+    fmt.Println(s)
+}

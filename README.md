@@ -211,8 +211,10 @@ n.wert = 3            // Felder ohne ->, der Punkt reicht
 free(n)
 ```
 
-Wie in C bist du für `free` selbst verantwortlich. `null`-Zeiger oder schon
-freigegebenen Speicher zu benutzen, führt zu Abstürzen oder falschen Werten.
+`free` darf man schreiben, es gibt aber nichts sofort frei: das macht der Garbage
+Collector. So zeigt kein Zeiger auf freigegebenen Speicher. Ein `null`-Zeiger beendet
+das Programm mit Datei und Zeile (außer mit `-fast`). Mit `gc = off` wird gar nichts
+freigegeben, der Speicher wächst.
 In Arrays aus einfachen Werten (`int[]`, `float[]` ...) darf kein Zeiger zeigen,
 damit der Compiler sie weiter schnell machen kann. In `par for` gibt es keine Zeiger.
 
@@ -241,7 +243,7 @@ int[] quadrate(int n) {
     return a
 }
 
-int[] q = quadrate(6)   // wird am Ende des Blocks freigegeben
+int[] q = quadrate(6)   // räumt später der Collector auf
 ```
 
 Das Ergebnis muss direkt in einer neuen Variable landen. Wird ein Parameter
@@ -488,12 +490,19 @@ default:
 Noch anders als in Go: keine reinen Sende- oder Empfangs-Typen (`<-chan`), und eine
 wartende Aufgabe belegt einen ganzen Thread.
 
+### bool-Arrays als Bitfeld
+
+Ein `bool[n]`, das nur mit `a[i]`, `len(a)` und `range` benutzt wird, speichert der
+Compiler automatisch mit 1 Bit je Wert. Wird es weitergereicht, kopiert oder in
+`par for` benutzt, bleibt es bei 1 Byte je Wert.
+
 ### par for
 
 Verteilt eine Schleife auf alle Kerne (unter 1000 Durchläufen läuft sie normal).
 
 - Form: `par for (int i = a; i < b; i++)`
 - Von außen darf nur `array[i]` geändert werden.
+- Funktionen, die Channels, `go` oder `sync.Wait` benutzen, sind nicht erlaubt.
 - Ein geändertes Array darf nur an der Stelle `[i]` gelesen werden.
 - `break` und `return` sind nicht erlaubt.
 - Ausgaben aus der Schleife haben keine feste Reihenfolge.

@@ -38,7 +38,7 @@ def race(title, entries):
         print(f"{name:15} {t:.3f} s   Ergebnis {out}")
 
 VS = []
-for name in ("fib", "map", "objekte", "text"):
+for name in ("fib", "map", "objekte", "text", "matrix", "sieb", "woerter", "anhaengen", "teilchen"):
     VS.append((name, [
         ("Tachys", "go", [["go", "run", "..", f"vs/{name}.ty"]], f"vs/{name}"),
         ("C++", "clang++", [["clang++", *CFLAGS, f"vs/{name}.cpp", "-o", f"out/{name}"]], f"out/{name}"),
@@ -48,5 +48,10 @@ import os
 os.makedirs("out", exist_ok=True)
 race("saxpy, ein Kern", SAXPY)
 race("viel Rechnung pro Element", HEAVY)
+# faire Gegenprobe: C++ mit 1 Bit je Zahl
+for name, entries in VS:
+    if name == "sieb":
+        entries.append(("C++ vector<bool>", "clang++", [["clang++", *CFLAGS, "vs/sieb_vector.cpp", "-o", "out/sieb_vector"]], "out/sieb_vector"))
+
 for name, entries in VS:
     race(f"Tachys (sicher) gegen C++: {name}", entries)

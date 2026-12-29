@@ -1,0 +1,45 @@
+package main
+
+import "fmt"
+
+void main() {
+    int n = 1000
+    bool[n] a          // wird als Bitfeld gespeichert
+    bool[n] b          // wird weitergereicht und bleibt ein normales Array
+    for (int i = 0; i < len(a); i++) {
+        a[i] = i % 3 == 0
+        b[i] = i % 3 == 0
+    }
+    a[63] = false
+    b[63] = false
+    a[64] = true
+    b[64] = true
+    a[999] = !a[999]
+    b[999] = !b[999]
+    int gleich = 0
+    int gesetzt = 0
+    for (int i = 0; i < n; i++) {
+        if (a[i] == b[i]) {
+            gleich++
+        }
+        if (a[i]) {
+            gesetzt++
+        }
+    }
+    for (v := range a) {
+        if (v) {
+            gesetzt++
+        }
+    }
+    fmt.Println(gleich, gesetzt, zaehle(b))
+}
+
+int zaehle(const bool[] x) {
+    int k = 0
+    for (v := range x) {
+        if (v) {
+            k++
+        }
+    }
+    return k
+}

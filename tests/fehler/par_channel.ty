@@ -1,0 +1,14 @@
+// benutzt Channels oder go und geht nicht in par for
+package main
+void hole(chan int c) {
+    int v = <-c
+}
+void mitte(chan int c) {
+    hole(c)
+}
+void main() {
+    chan int c = make(chan int, 1)
+    par for (int i = 0; i < 5000; i++) {
+        mitte(c)
+    }
+}

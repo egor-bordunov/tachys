@@ -1,0 +1,29 @@
+package main
+import "fmt"
+struct Teilchen {
+    float:64 x
+    float:64 y
+    float:64 vx
+    float:64 vy
+    float:64 m
+}
+void main() {
+    int n = 10000
+    Teilchen[n] t
+    for (int i = 0; i < n; i++) {
+        t[i].vx = float:64(i % 3)
+        t[i].vy = 1.0
+        t[i].m = 1.0
+    }
+    for (int s = 0; s < 2000; s++) {
+        for (int i = 0; i < len(t); i++) {
+            t[i].x += t[i].vx * 0.01
+            t[i].y += t[i].vy * 0.01
+        }
+    }
+    float:64 sum = 0.0
+    for (int i = 0; i < n; i++) {
+        sum += t[i].x + t[i].y
+    }
+    fmt.Println(sum)
+}

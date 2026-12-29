@@ -398,3 +398,40 @@ func (g *gen) spawn(s *Stmt) {
 	fmt.Fprintf(&g.extra, "define internal void %s(ptr %%ctx) #0 {\n%s  call void @tc_%s(%s)\n  ret void\n}\n\n", wrapper, body.String(), f.Name, strings.Join(args, ", "))
 	g.emit("call void @tachys_go(ptr %s, ptr %s)", wrapper, ctx)
 }
+
+// channelUsers findet Funktionen, die (auch über andere) Channels, go oder
+// sync.Wait benutzen. In par for sind sie verboten: dessen Threads kennt die
+// Deadlock-Erkennung nicht.
+func channelUsers(funcs []*Func) map[string]bool {
+	out := map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, f := range funcs {
+			uses := false
+			for _, p := range f.Params {
+				uses = uses || isChan(p.Type)
+			}
+			walk(f.Body, func(s *Stmt) {
+				switch s.Kind {
+				case "GO", "SEND", "SELECT", "RECV2":
+					uses = true
+				case "DECL":
+					uses = uses || isChan(s.Type)
+				}
+			}, func(e *Expr) {
+				switch {
+				case e.Kind == "RECV" || e.Kind == "MAKECHAN":
+					uses = true
+				case e.Kind == "CALL" && (e.Text == "sync.Wait" || e.Text == "close"):
+					uses = true
+				case (e.Kind == "CALL" || e.Kind == "IDENT") && out[e.Text]:
+					uses = true
+				}
+			})
+			if uses && !out[f.Name] {
+				out[f.Name], changed = true, true
+			}
+		}
+	}
+	return out
+}

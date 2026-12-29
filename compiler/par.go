@@ -131,6 +131,9 @@ func (g *gen) parCheck(s *Stmt) (string, []string) {
 		if e.Kind == "RECV" || e.Kind == "CALL" && (e.Text == "sync.Wait" || e.Text == "close" && g.funcs["close"] == nil) {
 			fail(e.Line, "Channels und sync.Wait gehen nicht in par for")
 		}
+		if (e.Kind == "CALL" || e.Kind == "IDENT") && g.usesChannels[e.Text] {
+			fail(e.Line, "%s benutzt Channels oder go und geht nicht in par for", e.Text)
+		}
 		if e.Kind == "CALL" && g.changesGlobals[e.Text] {
 			fail(e.Line, "%s ändert globale Variablen und geht nicht in par for", e.Text)
 		}
@@ -244,6 +247,9 @@ func (g *gen) parFor(s *Stmt) {
 	// Jetzt die Funktion für ein Häppchen der Schleife erzeugen.
 	allocas, code := g.allocas.String(), g.code.String()
 	scopes, owned := g.scopes, g.owned
+	building := g.building
+	g.building = map[string]string{}
+	defer func() { g.building = building }()
 	g.allocas.Reset()
 	g.code.Reset()
 	scope := map[string]variable{}

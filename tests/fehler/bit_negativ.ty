@@ -1,0 +1,7 @@
+// negative Array-Größe
+package main
+void main() {
+    int n = -5
+    bool[n] a
+    a[1000] = true
+}

@@ -1,0 +1,16 @@
+package main
+import "fmt"
+void main() {
+    int n = 20000000
+    bool[n] weg
+    int count = 0
+    for (int i = 2; i < n; i++) {
+        if (!weg[i]) {
+            count++
+            for (int:64 j = int:64(i) * int:64(i); j < int:64(n); j += int:64(i)) {
+                weg[j] = true
+            }
+        }
+    }
+    fmt.Println(count)
+}

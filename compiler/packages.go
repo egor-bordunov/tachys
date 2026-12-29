@@ -30,6 +30,9 @@ func (l *loader) file(path, pkg string) ([]Token, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if toks[len(toks)-1].Line >= fileStep {
+		return nil, fmt.Errorf("%s: mehr als %d Zeilen in einer Datei gehen nicht", path, fileStep)
+	}
 	for i := range toks {
 		toks[i].Line += n * fileStep
 	}

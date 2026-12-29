@@ -49,3 +49,4 @@ print(len(found),'verschiedene Probleme')
 for k,(res,c) in list(found.items())[:25]:
     print('---',c,res[1]); print(res[0][:300])
 os.remove('tests/tachys-bin')
+sys.exit(1 if found else 0)

@@ -56,9 +56,16 @@ char *str_concat(const char *a, const char *b) {
 }
 
 // Mit Formatangabe, z. B. {float:.2}. Der Compiler baut und prüft das Format.
+// Kurze Ergebnisse (fast alle) bleiben auf dem Stack, nur lange brauchen malloc.
 #define FORMATTED(name, type)                                   \
     void name(const char *f, type v) {                          \
-        int n = snprintf(0, 0, f, v);                           \
+        char small[128];                                        \
+        int n = snprintf(small, sizeof small, f, v);            \
+        if (n < 0) return;                                      \
+        if ((size_t)n < sizeof small) {                         \
+            append(small, (size_t)n);                           \
+            return;                                             \
+        }                                                       \
         char *t = malloc((size_t)n + 1);                        \
         if (!t) abort();                                        \
         snprintf(t, (size_t)n + 1, f, v);                       \

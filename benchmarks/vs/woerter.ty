@@ -1,0 +1,10 @@
+package main
+import "fmt"
+void main() {
+    map[string]int m = {}
+    string[] w = {"der", "hund", "und", "die", "katze", "vogel", "haus", "baum"}
+    for (int i = 0; i < 3000000; i++) {
+        m[w[(i * 7) % 8]]++
+    }
+    fmt.Println(m["hund"], len(m))
+}

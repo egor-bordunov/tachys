@@ -15,6 +15,7 @@ type variable struct {
 	typ, ptr, size string
 	data, count    string // Arrays, die mit append wachsen
 	room           string
+	bits           bool // bool-Array als Bitfeld, siehe bitset.go
 	constant       bool
 }
 
@@ -33,10 +34,14 @@ type gen struct {
 	funcs                  map[string]*Func
 	growing                map[string]bool
 	escaping               map[string]bool
+	bitsets                map[string]bool
+	building               map[string]string // String -> Builder während einer Schleife
+	hasDefer               bool
 	unsafe                 int
 	deferred               []deferred
 	global                 map[string]variable
 	changesGlobals         map[string]bool
+	usesChannels           map[string]bool
 	structs                map[string]*StructDef
 	enums                  map[string]bool
 	values                 map[string]enumValue
@@ -774,6 +779,10 @@ func (g *gen) stmt(s *Stmt) {
 			return
 		}
 		if strings.HasSuffix(s.Type, "[]") {
+			if g.bitsets[s.Name] {
+				scope[s.Name] = g.declareBitset(s)
+				return
+			}
 			v := g.declareArray(s)
 			if g.growing[s.Name] {
 				v = g.growable(v)
@@ -794,6 +803,18 @@ func (g *gen) stmt(s *Stmt) {
 		g.emit("store %s %s, ptr %s", llType[t], v, p)
 		scope[s.Name] = variable{typ: t, ptr: p, constant: s.Const}
 	case "ASSIGN":
+		if v := g.peek(s.Name); v.bits {
+			g.writeBit(v, s)
+			return
+		}
+		if b := g.building[s.Name]; b != "" {
+			t, v := g.value(s.Value)
+			if t != "string" {
+				fail(s.Line, "%s zwischen string und %s", s.Op, t)
+			}
+			g.emit("call void @st_write(ptr %s, ptr %s)", b, v)
+			return
+		}
 		dst := g.lookup(s.Name, s.Line)
 		if dst.constant {
 			fail(s.Line, "%s ist const", s.Name)
@@ -880,6 +901,15 @@ func (g *gen) stmt(s *Stmt) {
 		if s.Init != nil {
 			g.stmt(s.Init)
 		}
+		names := g.appended(s)
+		var builders []variable
+		for _, name := range names {
+			v := g.lookup(name, s.Line)
+			b := g.op("call ptr @st_newbuilder()")
+			g.emit("call void @st_write(ptr %s, ptr %s)", b, g.op("load ptr, ptr %s", v.ptr))
+			g.building[name] = b
+			builders = append(builders, v)
+		}
 		head, body, done := g.name("head"), g.name("body"), g.name("done")
 		g.emit("br label %%%s", head)
 		g.label(head)
@@ -900,6 +930,11 @@ func (g *gen) stmt(s *Stmt) {
 		}
 		g.emit("br label %%%s", head)
 		g.label(done)
+		// den fertigen String zurückschreiben
+		for n, name := range names {
+			g.emit("store ptr %s, ptr %s", g.op("call ptr @st_text(ptr %s)", g.building[name]), builders[n].ptr)
+			delete(g.building, name)
+		}
 		g.scopes = g.scopes[:len(g.scopes)-1]
 	}
 }
@@ -939,6 +974,9 @@ func returns(list []*Stmt) bool {
 func (g *gen) function(f *Func) string {
 	g.findGrowing(f)
 	g.findEscaping(f)
+	g.building, g.hasDefer = map[string]string{}, false
+	g.bitsets = findBitsets(f)
+	walk(f.Body, func(s *Stmt) { g.hasDefer = g.hasDefer || s.Kind == "DEFER" }, func(*Expr) {})
 	g.allocas.Reset()
 	g.code.Reset()
 	g.current = f
@@ -984,7 +1022,11 @@ func (g *gen) function(f *Func) string {
 	if f.Name == "main" {
 		linkage = ""
 	}
-	return fmt.Sprintf("define "+linkage+"%s @%s(%s) #0 {\nentry:\n%s%s  %s\n}\n\n", ret, name, strings.Join(params, ", "), g.allocas.String(), g.code.String(), end)
+	attrs := "#0"
+	if structArrays(f) {
+		attrs = "#1"
+	}
+	return fmt.Sprintf("define "+linkage+"%s @%s(%s) "+attrs+" {\nentry:\n%s%s  %s\n}\n\n", ret, name, strings.Join(params, ", "), g.allocas.String(), g.code.String(), end)
 }
 
 // targetAttrs: für welche CPU clang baut. Ohne sie darf clang die Laufzeit
@@ -1017,9 +1059,11 @@ func Generate(prog *Program) (ir string, err error) {
 	g.registerAll(funcs)
 	g.declareGlobals(prog.Globals)
 	g.changesGlobals = g.writers(funcs)
+	g.usesChannels = channelUsers(funcs)
 	var out strings.Builder
 	for _, f := range funcs {
 		out.WriteString(g.function(f))
 	}
-	return types + g.globals.String() + "\ndeclare void @fmt_long(i64)\ndeclare void @fmt_ulong(i64)\ndeclare void @fmt_double(double)\ndeclare void @fmtf_long(ptr, i64)\ndeclare void @fmt_char(i32)\ndeclare ptr @str_from(ptr, i32)\ndeclare void @map_delete(ptr, ptr)\ndeclare ptr @tachys_calloc_atomic(i64, i64)\ndeclare ptr @memmove(ptr, ptr, i64)\ndeclare ptr @tachys_append(ptr, ptr, ptr, i64)\ndeclare void @tachys_free_slot(ptr)\ndeclare ptr @tachys_realloc(ptr, i64)\ndeclare void @tachys_bounds(i64, i64, i32, ptr) noreturn cold\ndeclare ptr @map_new(i64, i64, i32)\ndeclare ptr @map_find(ptr, ptr)\ndeclare ptr @map_insert(ptr, ptr)\ndeclare ptr @map_keys(ptr, ptr)\ndeclare void @tachys_panic(ptr) noreturn\ndeclare void @tachys_trap(ptr, ptr, i32) noreturn cold\ndeclare ptr @tachys_append_atomic(ptr, ptr, ptr, i64)\ndeclare void @tachys_go(ptr, ptr)\ndeclare ptr @chan_new(i64, i32)\ndeclare void @chan_send(ptr, ptr)\ndeclare i32 @chan_recv(ptr, ptr)\ndeclare i32 @chan_select(ptr, i32, i32, ptr)\ndeclare void @chan_close(ptr)\ndeclare i32 @chan_cap(ptr)\ndeclare ptr @tachys_clone(ptr, i64, i32)\ndeclare ptr @map_clone(ptr)\ndeclare i32 @chan_len(ptr)\ndeclare void @tachys_lock()\ndeclare ptr @memcpy(ptr, ptr, i64)\ndeclare void @tachys_unlock()\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare ptr @tachys_calloc(i64, i64)\ndeclare void @tachys_free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + saturateDeclarations() + libDeclarations() + out.String() + g.extra.String() + "\nattributes #0 = { nounwind " + targetAttrs + "}\n", nil
+	return types + g.globals.String() + "\ndeclare void @fmt_long(i64)\ndeclare void @fmt_ulong(i64)\ndeclare void @fmt_double(double)\ndeclare void @fmtf_long(ptr, i64)\ndeclare void @fmt_char(i32)\ndeclare ptr @str_from(ptr, i32)\ndeclare void @map_delete(ptr, ptr)\ndeclare ptr @tachys_calloc_atomic(i64, i64)\ndeclare ptr @memmove(ptr, ptr, i64)\ndeclare ptr @tachys_append(ptr, ptr, ptr, i64)\ndeclare void @tachys_free_slot(ptr)\ndeclare ptr @tachys_realloc(ptr, i64)\ndeclare void @tachys_bounds(i64, i64, i32, ptr) noreturn cold\ndeclare ptr @map_new(i64, i64, i32)\ndeclare ptr @map_find(ptr, ptr)\ndeclare ptr @map_insert(ptr, ptr)\ndeclare ptr @map_keys(ptr, ptr)\ndeclare void @tachys_panic(ptr) noreturn\ndeclare void @tachys_trap(ptr, ptr, i32) noreturn cold\ndeclare ptr @tachys_append_atomic(ptr, ptr, ptr, i64)\ndeclare void @tachys_go(ptr, ptr)\ndeclare ptr @chan_new(i64, i32)\ndeclare void @chan_send(ptr, ptr)\ndeclare i32 @chan_recv(ptr, ptr)\ndeclare i32 @chan_select(ptr, i32, i32, ptr)\ndeclare void @chan_close(ptr)\ndeclare i32 @chan_cap(ptr)\ndeclare ptr @tachys_clone(ptr, i64, i32)\ndeclare ptr @map_clone(ptr)\ndeclare i32 @chan_len(ptr)\ndeclare void @tachys_lock()\ndeclare ptr @memcpy(ptr, ptr, i64)\ndeclare void @tachys_unlock()\ndeclare void @fmt_int(i32)\ndeclare void @fmt_float(double)\ndeclare void @fmt_bool(i32)\ndeclare void @fmt_str(ptr)\ndeclare void @fmt_print()\ndeclare ptr @fmt_take()\ndeclare ptr @str_concat(ptr, ptr)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare i64 @strlen(ptr)\ndeclare void @map_free(ptr)\ndeclare i32 @map_len(ptr)\ndeclare i32 @map_has(ptr, ptr)\ndeclare ptr @tachys_calloc(i64, i64)\ndeclare void @tachys_free(ptr)\ndeclare void @tachys_par(i32, i32, ptr, ptr)\n\n" + saturateDeclarations() + libDeclarations() + out.String() + g.extra.String() + "\nattributes #0 = { nounwind " + targetAttrs + "}\n" +
+		"attributes #1 = { nounwind \"prefer-vector-width\"=\"128\" " + targetAttrs + "}\n", nil
 }

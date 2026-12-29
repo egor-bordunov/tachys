@@ -213,6 +213,9 @@ func (g *gen) index(e *Expr) (string, string) {
 		if isMap(v.typ) {
 			return g.mapGet(v, g.keyPtr(v, e.Args[0]))
 		}
+		if v.bits {
+			return g.readBit(v, e.Args[0], e.Line)
+		}
 		if v.size != "" {
 			return g.load(g.element(e.Text, e.Args[0], e.Line))
 		}

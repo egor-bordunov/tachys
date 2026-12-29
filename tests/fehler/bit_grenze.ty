@@ -1,0 +1,7 @@
+// Index 100, aber die Länge ist 100
+package main
+void main() {
+    int i = 100
+    bool[i] a
+    a[i] = true
+}

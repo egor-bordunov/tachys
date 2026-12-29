@@ -72,6 +72,8 @@ void *map_find(const map *m, const void *key) {
 void *map_insert(map *m, const void *key) {
     if ((m->len + 1) * 4 > m->cap * 3) {
         map bigger = *m;
+        // len wird als int geliefert, und cap * stride darf nicht überlaufen.
+        if (m->cap > 0x40000000 || m->cap > (size_t)-1 / 2 / m->stride) abort();
         bigger.cap = m->cap * 2;
         bigger.e = ALLOC(bigger.cap * m->stride);
         for (size_t i = 0; i < m->cap; i++)

@@ -76,7 +76,7 @@ func targetOf(dir string) string {
 		return ""
 	}
 	var attrs string
-	for _, name := range []string{"target-cpu", "target-features", "frame-pointer"} {
+	for _, name := range []string{"target-cpu", "tune-cpu", "target-features", "frame-pointer", "prefer-vector-width"} {
 		if m := regexp.MustCompile(`"` + name + `"="[^"]*"`).Find(out); m != nil {
 			attrs += string(m) + " "
 		}

@@ -1,0 +1,37 @@
+// Vergleicht die map beim Einfügen und Löschen mit einem einfachen Array.
+package main
+
+import "fmt"
+import "math"
+
+void main() {
+    const int n = 512
+    int[n] soll
+    bool[n] da
+    map[int]int m = {}
+    math.Seed(1)
+    int fehler = 0
+    for (int r = 0; r < 200000; r++) {
+        int i = math.RandomInt(n)
+        int k = i * 1024          // viele Schlüssel landen nah beieinander
+        if (math.RandomInt(3) == 0) {
+            delete(m, k)
+            da[i] = false
+        } else {
+            m[k] = r
+            soll[i] = r
+            da[i] = true
+        }
+        int j = math.RandomInt(n)
+        if (has(m, j * 1024) != da[j] || (da[j] && m[j * 1024] != soll[j])) {
+            fehler++
+        }
+    }
+    int anzahl = 0
+    for (int i = 0; i < n; i++) {
+        if (da[i]) {
+            anzahl++
+        }
+    }
+    fmt.Println("Fehler:", fehler, anzahl == len(m))
+}

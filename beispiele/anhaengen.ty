@@ -1,0 +1,51 @@
+package main
+
+import "fmt"
+import "strings"
+
+string zahlen(int n) {
+    string s = ">"
+    for (int i = 0; i < n; i++) {
+        if (i == 7) {
+            continue
+        }
+        if (i == 12) {
+            break
+        }
+        s = s + fmt.Sprint(i) + ","
+    }
+    return s
+}
+
+void main() {
+    string alt = "x"
+    string s = alt
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 2; j++) {
+            s += "a"
+        }
+        s += "|"
+    }
+    fmt.Println(alt, s, zahlen(100))
+
+    string lang = ""
+    int i = 0
+    while (i < 100000) {
+        lang += "ab"
+        i++
+    }
+    fmt.Println(len(lang), strings.Count(lang, "ab"))
+
+    string gelesen = ""
+    for (int k = 0; k < 4; k++) {
+        gelesen += "y"          // wird in der Schleife gelesen
+        fmt.Print(len(gelesen))
+    }
+    fmt.Println()
+
+    string fruehe = "z"
+    for (int k = 0; k < 0; k++) {
+        fruehe += "nie"
+    }
+    fmt.Println(fruehe)
+}

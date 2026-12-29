@@ -101,6 +101,8 @@ static void block(pthread_cond_t *cond) {
         if (!first && blocked + idle == threads + 1) {
             if (seen != progress) seen = progress, stuck = 0;
             else if (++stuck > 10 * (threads + 1)) die("Deadlock, alle warten aufeinander");
+        } else {
+            stuck = 0; // jemand kann noch etwas tun: von vorn zählen
         }
     }
     blocked--;
@@ -116,7 +118,7 @@ void tg_wait(void) {
 // Wie in Go: Jeder Channel hat eine Schlange wartender Sender und Empfänger.
 // Passt ein Partner, wird der Wert direkt übergeben. Alles unter einem lock.
 typedef struct waiter waiter;
-typedef struct { int done, chosen, ok; pthread_cond_t cond; } sleeper;
+typedef struct { int done, chosen, ok; pthread_cond_t cond; } sleeper; // lebt auf dem Stack
 struct waiter { sleeper *owner; void *value; int index; waiter *prev, *next; };
 typedef struct { waiter *first, *last; } queue;
 typedef struct {
@@ -218,7 +220,9 @@ int chan_select(select_case *cases, int n, int has_default, int *ok) {
         pthread_mutex_unlock(&lock);
         return -1;
     }
-    sleeper self = {0, 0, 1, PTHREAD_COND_INITIALIZER};
+    // Die statische Initialisierung erlaubt POSIX nicht für Variablen auf dem Stack.
+    sleeper self = {.ok = 1};
+    pthread_cond_init(&self.cond, 0);
     waiter nodes[n > 0 ? n : 1];
     for (int i = 0; i < n; i++) {
         nodes[i] = (waiter){&self, cases[i].value, i, 0, 0};
